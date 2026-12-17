@@ -182,6 +182,8 @@ async def test_normalizes_units_formulas_and_keeps_real_quotes() -> None:
     assert request.model == "gigachat-fast"
     assert request.temperature == 0.0
     assert request.json_schema == NormalizedSubmission.model_json_schema()
+    assert "Span as written by the student." not in request.messages[0].content
+    assert "Span as written by the student." in json.dumps(request.json_schema)
     assert request.messages[0].role == "system"
     assert request.messages[0].content.startswith(INJECTION_SAFETY_PREAMBLE)
     assert "exact contiguous substring" in request.messages[0].content
@@ -362,7 +364,7 @@ async def test_validation_failure_asks_for_manual_review() -> None:
     with pytest.raises(NormalizationFailed) as caught:
         await normalize_submission(
             provider=provider,
-            student_text="TC = 10 руб.",
+            student_text="см. черновик",
             rubric=_rubric(),
             model="fast",
         )
@@ -374,6 +376,26 @@ async def test_validation_failure_asks_for_manual_review() -> None:
     assert provider.calls[3].temperature == 0.0
     assert "Validation error" in provider.calls[1].messages[-1].content
     assert "Validation error" in provider.calls[3].messages[-1].content
+
+
+@pytest.mark.asyncio
+async def test_invalid_json_keeps_a_scanned_assignment() -> None:
+    provider = MockLLMProvider(default="not json")
+    result = await normalize_submission(
+        provider=provider,
+        student_text="TC = 10 руб.",
+        rubric=_rubric(),
+        model="fast",
+    )
+    strong = get_settings().model_name(ModelRole.STRONG)
+    assert [call.model for call in provider.calls] == ["fast", "fast", strong, strong]
+    by_quantity = {number.quantity: number for number in result.numbers}
+    assert by_quantity["TC"].value == 10
+    assert by_quantity["TC"].normalized_value == 10
+    assert by_quantity["TC"].normalized_unit == "руб."
+    assert by_quantity["TC"].raw_text in "TC = 10 руб."
+    assert result.claims == []
+    assert result.content_hash == normalized_submission_hash(result)
 
 
 @pytest.mark.asyncio

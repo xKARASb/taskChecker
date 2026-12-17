@@ -20,9 +20,13 @@ percent versus a share, and тыс./млн/млрд руб. versus руб. A per
 canonical unit becomes a fraction.
 
 ``content_hash`` is set from ``normalized_submission_hash`` after that
-post-processing. An empty or invalid reply is retried by ``complete_structured``
-and then sent once more to ``ModelRole.STRONG``. If that still fails, this
-raises ``NormalizationFailed`` (``needs_manual_review`` is set on the exception).
+post-processing. The prompt carries a compact JSON Schema. The full Pydantic
+schema (titles, descriptions, defaults) makes GigaChat-2 return an empty
+completion on ordinary submissions. An empty or invalid reply is retried by
+``complete_structured`` and then sent once more to ``ModelRole.STRONG``. If
+that still fails, the deterministic scan is returned on its own when it found
+an assignment or a short equation. Otherwise this raises
+``NormalizationFailed`` (``needs_manual_review`` is set on the exception).
 ``NormalizedSubmission`` has no field for that flag.
 """
 
@@ -122,8 +126,10 @@ async def normalize_submission(
     """Extract numbers, formulas, and quoted claims. ``model`` is the fast model id.
 
     An empty or invalid completion is retried inside ``complete_structured``,
-    then the same request is sent to ``ModelRole.STRONG``. Raises
-    ``NormalizationFailed`` when the strong model also fails validation.
+    then the same request is sent to ``ModelRole.STRONG``. When that also fails,
+    assignments and short equations from the deterministic scan are returned
+    so the submission can still be graded. Raises ``NormalizationFailed`` only
+    when that scan finds nothing.
     """
 
     parsed = await _complete(
@@ -142,7 +148,10 @@ async def normalize_submission(
             rubric=rubric,
         )
     if isinstance(parsed, str):
-        raise NormalizationFailed(parsed)
+        scanned = _scanned_submission(student_text, rubric)
+        if scanned is None:
+            raise NormalizationFailed(parsed)
+        return scanned
     cleaned = _postprocess(parsed, student_text, rubric)
     return cleaned.model_copy(update={"content_hash": normalized_submission_hash(cleaned)})
 
@@ -166,10 +175,24 @@ async def _complete(
         temperature=_TEMPERATURE,
         model=model,
         student_text=student_text,
+        compact_schema=True,
     )
     if result.value is None or result.needs_manual_review:
         return result.error or "normalization failed"
     return result.value
+
+
+def _scanned_submission(student_text: str, rubric: Rubric) -> NormalizedSubmission | None:
+    """Numbers and formulas from the submission alone, when the model returned nothing."""
+
+    cleaned = _postprocess(
+        NormalizedSubmission(numbers=[], formulas=[], claims=[]),
+        student_text,
+        rubric,
+    )
+    if not cleaned.numbers and not cleaned.formulas:
+        return None
+    return cleaned.model_copy(update={"content_hash": normalized_submission_hash(cleaned)})
 
 
 def _rubric_context(rubric: Rubric) -> str:
