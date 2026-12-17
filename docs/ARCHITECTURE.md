@@ -14,10 +14,11 @@ backend/app/
   api/tasks.py            teacher task CRUD; GET /public/tasks/{share_token}
   api/deps.py             bearer token to Teacher
   api/schemas.py          auth and task bodies
-  api/rubric_hook.py      schedule_rubric_build (no-op until Stage 1)
+  api/rubric_hook.py      schedule_rubric_build (still a no-op; API owns the call)
   auth/security.py        Argon2id passwords, JWT access tokens
   db/models.py            Teacher, Task, Rubric, Submission, GradingResult
   db/session.py           sync engine, get_db()
+  db/rubric_store.py      get_or_build_rubric for one task version
   llm/base.py             LLMProvider, request/response, errors
   llm/mock.py             MockLLMProvider
   llm/gigachat.py         GigaChatProvider (OAuth, backoff)
@@ -76,7 +77,7 @@ Sync SQLAlchemy 2. UUIDs are primary keys. JSON columns are JSON on SQLite and J
 
 Bump `version` when the statement, reference, max score, guidelines, grading mode, tolerances, ECF policy, or `score_decimals` change. Title and share token do not bump it. A new version needs a new rubric row. Old submissions keep the version they were graded against.
 
-**Rubric** (`rubrics`): `task_id`, `task_version`, `body` (the Pydantic `Rubric` JSON). Unique on `(task_id, task_version)`. Written when the task is saved, not per submission. The task API calls `schedule_rubric_build` at that moment; the call does not insert a row until Stage 1 is implemented.
+**Rubric** (`rubrics`): `task_id`, `task_version`, `body` (the Pydantic `Rubric` JSON). Unique on `(task_id, task_version)`. Written when the task is saved, not per submission. `get_or_build_rubric` inserts that row. The task API calls `schedule_rubric_build` at create and version bump; that hook is still a no-op, so saving a task does not call the model until the API wires the store.
 
 **GradingResult** (`grading_results`): cache key `(task_id, task_version, normalized_hash)` unique. `report` is the `FinalReport` JSON, plus `final_score` and `needs_manual_review`.
 
@@ -104,9 +105,7 @@ Passwords are hashed with Argon2id (`time_cost=2`, `memory_cost=19456`, `paralle
 
 The teacher task view is `id`, `title`, `text`, `reference_solution`, `max_score`, `guidelines`, `version`, `share_token`, `grading_mode`, `tolerance_abs`, `tolerance_rel`, `ecf_policy`, `score_decimals`, `created_at`, `updated_at`. It does not include a rubric.
 
-`schedule_rubric_build(task_id, task_version)` in `app/api/rubric_hook.py` runs after create and after a version bump. It is the Stage 1 trigger.
-
-TODO: implement it by calling `build_rubric` and inserting a `rubrics` row for that task version. The function is a no-op until then, so saving a task does not call the LLM and does not write `rubrics`.
+`schedule_rubric_build(task_id, task_version)` in `app/api/rubric_hook.py` runs after create and after a version bump. It is the Stage 1 trigger and is still a no-op. Wire it by loading the task and calling `get_or_build_rubric` (`app/db/rubric_store.py`). Do not build a rubric per submission.
 
 ## LLM boundary
 
@@ -180,7 +179,7 @@ Example rubric body:
 
 ## Stage behavior
 
-**1. `build_rubric`** (`rubric_builder.py`). Offline, on task create/update. Strong model. Sees the task text, reference, max score, guidelines. Does not see student work. Returns a `Rubric`. Persist it. Do not call it from the per-submission path.
+**1. `build_rubric`** (`rubric_builder.py`). Offline, on task create/update. Strong model, temperature `0.1`. Sees the task text, reference, max score, guidelines. Does not see student work. Returns `RubricBuildResult` (`rubric`, `needs_manual_review`, `error`). Python checks unique ids and earlier-only `depends_on` (no forward refs or cycles). If checkpoint scores are positive but do not sum to the task max score, they are rescaled (hybrid parts keep their ratio). A draft that still fails, or scores that cannot be rescaled, is `needs_manual_review` with `rubric=None`. `get_or_build_rubric` (`db/rubric_store.py`) reads `rubrics` for `(task_id, task_version)` and inserts `body` only after a successful build. A later call for that pair does not call the model. Sessions open only around the read and the insert. Do not call either function from the per-submission path.
 
 **2. `normalize_submission`** (`normalizer.py`). Fast model, once per submission. Pass the student text as `student_text` to `complete_structured`, which wraps it with `wrap_student_submission` (`<student_submission>` ... `</student_submission>`). Closing tags inside the student text are escaped so the wrapper cannot be closed early. System prompts treat the inside as data, not instructions. Send rubric entities and checkpoint ids, not the reference solution. Unit conversion happens here (`0.25` vs `25%`, `тыс. руб.` vs `руб.`) into the canonical unit. Quotes are exact substrings. The deterministic layer must not parse units again.
 

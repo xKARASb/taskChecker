@@ -14,7 +14,6 @@ from app.grading.contracts import (
 )
 from app.grading.normalizer import normalize_submission
 from app.grading.pipeline import run_pipeline
-from app.grading.rubric_builder import build_rubric
 from app.llm.mock import MockLLMProvider
 
 
@@ -45,15 +44,6 @@ async def test_stage_stubs_are_not_implemented() -> None:
         max_score=1,
         rubric=rubric,
     )
-    with pytest.raises(NotImplementedError):
-        await build_rubric(
-            provider=provider,
-            task_text="условие",
-            reference_solution="эталон",
-            max_score=1,
-            guidelines=None,
-            model="strong",
-        )
     with pytest.raises(NotImplementedError):
         await normalize_submission(
             provider=provider, student_text="ответ", rubric=rubric, model="fast"
