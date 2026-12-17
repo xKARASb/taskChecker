@@ -14,6 +14,7 @@ from app.grading.contracts import (
     NumericFormulaPolicy,
     Rubric,
     StepStatus,
+    TextualClaim,
 )
 from app.grading.deterministic import grade_deterministic
 
@@ -962,3 +963,213 @@ def test_missing_number_scores_zero_without_raising() -> None:
     assert result.checkpoints[0].status is StepStatus.INCORRECT
     assert result.checkpoints[0].score == 0
     assert result.checkpoints[0].numeric_correct is False
+
+
+def test_rearranged_and_closed_forms_are_the_same_relation() -> None:
+    cases = [
+        ("5*w + h = 45", "w = 9 - h/5"),
+        ("w = 9 - h/5", "h = 45 - 5*w"),
+        ("9 - h/5 = w", "2*(5*w + h - 45) = 0"),
+        ("P = 20 - 3*Q", "Q = (20 - P)/3"),
+        ("P = 20 - 3*Q", "3*Q + P = 20"),
+        ("m = (1 + c)/(rr + e + c)", "m*(rr + e + c) = 1 + c"),
+        ("m = (1 + c)/(rr + e + c)", "(1 + c)/(rr + e + c)"),
+        ("m = (1 + c)/(rr + e + c)", "m = (1 + c)/(rr + e + c)"),
+        ("4*r_1 + r_2 = 8", "r1 = 2 - r₂/4"),
+        ("m = (1 + c)/(rr + e + c)", "m = (1+c)/(rr+e+c) = 5"),
+    ]
+    for expected, student in cases:
+        result = _grade(
+            _rubric(_formula("relation", expected)),
+            formulas=[ExtractedFormula(expression=student)],
+        )
+        row = result.checkpoints[0]
+        assert row.status is StepStatus.CORRECT, student
+        assert row.formula_correct is True
+
+    rejected = [
+        ("w = 9 - h/5", "w = 9 - h/4"),
+        ("P = 20 - 3*Q", "Q*(P - 20 + 3*Q) = 0"),
+        ("m = (1 + c)/(rr + e + c)", "m = (1 + c)/rr"),
+        ("MR = MC", "MC"),
+    ]
+    for expected, student in rejected:
+        result = _grade(
+            _rubric(_formula("relation", expected)),
+            formulas=[ExtractedFormula(expression=student)],
+        )
+        assert result.checkpoints[0].formula_correct is False, student
+        assert result.checkpoints[0].score == 0
+
+
+def test_equivalent_formula_counts_from_another_checkpoint() -> None:
+    rubric = _rubric(
+        _formula("reaction", "5*w + h = 45"),
+        _numeric("hours", "h", 15, score=1),
+    )
+    result = _grade(
+        rubric,
+        [_number("h", 15)],
+        [ExtractedFormula(checkpoint_id="hours", expression="w = 9 - h/5")],
+    )
+    assert result.checkpoints[0].status is StepStatus.CORRECT
+    assert result.checkpoints[0].formula_correct is True
+    assert result.checkpoints[0].score == 1
+
+    wrong = _grade(
+        rubric,
+        [_number("h", 15)],
+        [ExtractedFormula(checkpoint_id="reaction", expression="w = 9 - h/4")],
+    )
+    assert wrong.checkpoints[0].status is StepStatus.INCORRECT
+    assert wrong.checkpoints[0].formula_correct is False
+
+
+def test_chain_equality_fills_both_solved_values() -> None:
+    rubric = _rubric(
+        Checkpoint(
+            id="pair",
+            title="pair",
+            type=CheckpointType.NUMERIC,
+            max_score=2,
+            expected_values=[
+                ExpectedValue(quantity="v1", value=4),
+                ExpectedValue(quantity="v2", value=4),
+            ],
+            expected_formula="v1 = v2",
+        )
+    )
+    result = _grade(
+        rubric,
+        formulas=[ExtractedFormula(checkpoint_id="pair", expression="v1 = v2 = 4")],
+    )
+    row = result.checkpoints[0]
+    assert row.status is StepStatus.CORRECT
+    assert row.score == 2
+    assert row.numeric_correct is True
+
+    kept = _grade(
+        rubric,
+        [_number("v1", 9, checkpoint_id="pair"), _number("v2", 4, checkpoint_id="pair")],
+        [ExtractedFormula(checkpoint_id="pair", expression="v1 = v2 = 4")],
+    )
+    assert kept.checkpoints[0].status is StepStatus.PARTIAL
+    assert kept.checkpoints[0].numeric_correct is False
+
+
+def test_stated_direction_matches_a_signed_change() -> None:
+    rubric = _rubric(_numeric("delta", "delta", -40, score=2))
+    accepted = _grade(
+        rubric,
+        [_number("delta", 40, raw_text="выпуск сократится на 40")],
+    )
+    assert accepted.checkpoints[0].status is StepStatus.CORRECT
+    assert accepted.checkpoints[0].score == 2
+    assert accepted.checkpoints[0].numeric_correct is True
+
+    from_claim = _grade(
+        rubric,
+        [_number("delta", 40, raw_text="40", checkpoint_id="delta")],
+        [],
+    )
+    # Re-grade with the claim attached. _grade has no claims argument.
+    claimed = grade_deterministic(
+        rubric=rubric,
+        normalized=NormalizedSubmission(
+            numbers=[_number("delta", 40, raw_text="40", checkpoint_id="delta")],
+            claims=[
+                TextualClaim(
+                    checkpoint_id="delta",
+                    claim="выпуск уменьшится",
+                    quote="выпуск уменьшится на 40",
+                )
+            ],
+        ),
+        tolerance_abs=None,
+        tolerance_rel=None,
+        ecf_policy=FULL,
+    )
+    assert claimed.checkpoints[0].status is StepStatus.CORRECT
+    assert from_claim.checkpoints[0].status is StepStatus.INCORRECT
+    assert from_claim.checkpoints[0].score == 0
+
+    increased = _grade(
+        rubric,
+        [_number("delta", 40, raw_text="выпуск увеличится на 40")],
+    )
+    assert increased.checkpoints[0].status is StepStatus.INCORRECT
+
+    negated = _grade(
+        rubric,
+        [_number("delta", 40, raw_text="выпуск не сократится, а вырастет на 40")],
+    )
+    assert negated.checkpoints[0].status is StepStatus.INCORRECT
+
+    already_signed = _grade(rubric, [_number("delta", -40, raw_text="-40")])
+    assert already_signed.checkpoints[0].status is StepStatus.CORRECT
+
+    other_step = grade_deterministic(
+        rubric=rubric,
+        normalized=NormalizedSubmission(
+            numbers=[_number("delta", 40, raw_text="40", checkpoint_id="delta")],
+            claims=[
+                TextualClaim(
+                    checkpoint_id="other",
+                    claim="другая величина сократится",
+                    quote="другая величина сократится на 40",
+                )
+            ],
+        ),
+        tolerance_abs=None,
+        tolerance_rel=None,
+        ecf_policy=FULL,
+    )
+    assert other_step.checkpoints[0].status is StepStatus.INCORRECT
+
+    directed = _number("delta", 40, raw_text="40")
+    object.__setattr__(directed, "direction", "decrease")
+    from_field = _grade(rubric, [directed])
+    assert from_field.checkpoints[0].status is StepStatus.CORRECT
+    assert from_field.checkpoints[0].score == 2
+
+
+def test_stated_decrease_carries_forward_against_the_signed_prediction() -> None:
+    rubric = _rubric(
+        _numeric("old", "old", 80, score=1),
+        _numeric(
+            "gap",
+            "gap",
+            -20,
+            score=2,
+            depends_on=["old"],
+            formula="gap = old - 100",
+        ),
+    )
+    result = _grade(
+        rubric,
+        [
+            _number("old", 50),
+            _number("gap", 50, raw_text="величина уменьшится на 50"),
+        ],
+    )
+    assert result.checkpoints[0].status is StepStatus.INCORRECT
+    carried = result.checkpoints[1]
+    assert carried.status is StepStatus.METHODOLOGICALLY_CORRECT
+    assert carried.method_correct is True
+    assert carried.numeric_correct is False
+    assert carried.cascade_from == ["old"]
+    assert carried.score == 2
+
+    listed = rubric.checkpoints[1].model_copy(
+        update={"alternative_formulas": ["gap = -(100 - old)"]}
+    )
+    rubric.checkpoints[1] = listed
+    alternative = _grade(
+        rubric,
+        [
+            _number("old", 50),
+            _number("gap", 50, raw_text="величина сократится на 50"),
+        ],
+    )
+    assert alternative.checkpoints[1].status is StepStatus.METHODOLOGICALLY_CORRECT
+    assert alternative.checkpoints[1].score == 2
