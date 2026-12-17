@@ -250,22 +250,21 @@ async def test_alternative_formulas_are_kept_and_the_prompt_names_them() -> None
 
 
 @pytest.mark.asyncio
-async def test_unparseable_alternative_formula_needs_manual_review() -> None:
+async def test_unparseable_alternative_formula_is_dropped() -> None:
     payload = json.loads(_payload())
     payload["checkpoints"][1]["alternative_formulas"] = ["Eq(MC, Derivative(TC, Q))"]
     raw = json.dumps(payload, ensure_ascii=False)
-    result, provider = await _build(script=[raw, raw])
+    result, provider = await _build(script=[raw])
 
-    assert result.rubric is None
-    assert result.needs_manual_review is True
-    assert result.error is not None
-    assert "alternative_formulas" in result.error
-    assert "sympy-parsable" in result.error
-    assert len(provider.calls) == 2
+    assert result.needs_manual_review is False
+    assert result.rubric is not None
+    assert result.rubric.checkpoints[1].expected_formula == "MC = dTC/dQ"
+    assert result.rubric.checkpoints[1].alternative_formulas == []
+    assert len(provider.calls) == 1
 
 
 @pytest.mark.asyncio
-async def test_formula_must_parse_as_sympy() -> None:
+async def test_unparseable_formula_is_dropped_instead_of_rejecting_the_rubric() -> None:
     bad = json.loads(
         _payload(
             [
@@ -276,13 +275,29 @@ async def test_formula_must_parse_as_sympy() -> None:
     )
     bad["checkpoints"][1]["expected_formula"] = "Eq(MC, Derivative(TC, Q))"
     raw = json.dumps(bad)
-    result, provider = await _build(script=[raw, raw])
+    result, provider = await _build(script=[raw])
 
-    assert result.rubric is None
-    assert result.needs_manual_review is True
-    assert result.error is not None
-    assert "sympy-parsable" in result.error
-    assert len(provider.calls) == 2
+    assert result.needs_manual_review is False
+    assert result.rubric is not None
+    assert result.rubric.checkpoints[1].expected_formula is None
+    assert result.rubric.checkpoints[1].expected_values
+    assert len(provider.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_latex_and_primes_are_rewritten_into_a_parseable_equation() -> None:
+    step = _checkpoint("multiplier", 5, checkpoint_type="formula")
+    step["expected_formula"] = "m' = \\frac{1}{rr}"
+    step["expected_values"] = []
+    result, provider = await _build(script=[_payload([step], max_score=5)], max_score=5)
+
+    assert result.needs_manual_review is False
+    assert result.rubric is not None
+    formula = result.rubric.checkpoints[0].expected_formula
+    assert formula is not None
+    assert "'" not in formula
+    assert "\\" not in formula
+    assert len(provider.calls) == 1
 
 
 @pytest.mark.asyncio
@@ -462,6 +477,22 @@ async def test_an_unsolved_relation_gains_a_solved_equation() -> None:
     alternatives = checkpoint.alternative_formulas
     assert any(item.startswith("q1 =") and "q2" in item for item in alternatives)
     assert checkpoint.expected_formula == "28 - 2*q1 - q2 = 4"
+
+
+@pytest.mark.asyncio
+async def test_a_missing_parenthesis_is_closed_instead_of_rejecting_the_rubric() -> None:
+    elasticity = _checkpoint("cross_elasticity", 5, checkpoint_type="formula")
+    elasticity["expected_formula"] = "E = (dQ/dP)*(P/Q"
+    elasticity["expected_values"] = []
+    result, provider = await _build(
+        script=[_payload([elasticity], max_score=5)],
+        max_score=5,
+    )
+
+    assert result.needs_manual_review is False
+    assert result.rubric is not None
+    assert result.rubric.checkpoints[0].expected_formula == "E = (dQ/dP)*(P/Q)"
+    assert len(provider.calls) == 1
 
 
 @pytest.fixture

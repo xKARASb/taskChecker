@@ -683,15 +683,100 @@ def _finite_number(expr: object) -> float | None:
 
 
 def _repair_equations(checkpoint: Checkpoint) -> Checkpoint:
-    formula = checkpoint.expected_formula
-    if formula is None or not formula.strip():
-        return checkpoint
-    extras = _solved_alternatives(formula)
-    if not extras:
+    formula = _usable_formula(checkpoint.expected_formula)
+    quantities = [item.quantity for item in checkpoint.expected_values]
+    if formula is not None and "=" not in formula:
+        bound = _bind_bare_expression(formula, quantities)
+        if bound is not None:
+            formula = bound
+    extras = [
+        usable
+        for item in checkpoint.alternative_formulas
+        if (usable := _usable_formula(item)) is not None
+    ]
+    if formula is not None and re.search(r"[A-Za-z]\s+[A-Za-z]", formula) is None:
+        extras.extend(_solved_alternatives(formula))
+    if formula == checkpoint.expected_formula and extras == checkpoint.alternative_formulas:
         return checkpoint
     return checkpoint.model_copy(
-        update={"alternative_formulas": [*checkpoint.alternative_formulas, *extras]}
+        update={"expected_formula": formula, "alternative_formulas": extras}
     )
+
+
+def _usable_formula(formula: str | None) -> str | None:
+    """A parseable equation, after closing a parenthesis or stripping LaTeX noise."""
+
+    if formula is None:
+        return None
+    text = formula.strip()
+    if text == "":
+        return None
+    if _parses(text):
+        return text
+    sanitized = _sanitize_formula(text)
+    if _parses(sanitized):
+        return sanitized
+    balanced = _with_balanced_parentheses(sanitized)
+    if balanced is not None and _parses(balanced):
+        return balanced
+    return None
+
+
+def _sanitize_formula(text: str) -> str:
+    cleaned = re.sub(
+        r"\\frac\s*\{([^{}]+)\}\{([^{}]+)\}",
+        r"(\1)/(\2)",
+        text,
+    )
+    cleaned = re.sub(r"\\[A-Za-z]+", "", cleaned)
+    for char in "\\{}[]'\"`@;":
+        cleaned = cleaned.replace(char, "")
+    return cleaned.strip()
+
+
+def _with_balanced_parentheses(text: str) -> str | None:
+    opens = text.count("(")
+    closes = text.count(")")
+    if opens == closes or text == "":
+        return None
+    if opens > closes:
+        return text + (")" * (opens - closes))
+    extra = closes - opens
+    chars = list(text)
+    for index in range(len(chars) - 1, -1, -1):
+        if extra == 0:
+            break
+        if chars[index] == ")":
+            chars[index] = ""
+            extra -= 1
+    return "".join(chars)
+
+
+def _bind_bare_expression(formula: str, quantities: list[str]) -> str | None:
+    """Turn a bare expression into ``quantity = expression`` when that is unambiguous."""
+
+    try:
+        parsed = _parse_formula(formula)
+    except _FormulaError:
+        return None
+    if parsed.is_equation:
+        return None
+    used = {quantity_key(str(sym)) for sym in parsed.expr.free_symbols}
+    missing = [quantity_key(name) for name in quantities if quantity_key(name) not in used]
+    if len(missing) != 1 or not missing[0]:
+        return None
+    equation = f"{missing[0]} = {formula.strip()}"
+    if _parses(equation):
+        return equation
+    return None
+
+
+def _parses(formula: str) -> bool:
+    try:
+        _parse_formula(formula)
+    except _FormulaError:
+        return False
+    return True
 
 
 def _solved_alternatives(formula: str) -> list[str]:
