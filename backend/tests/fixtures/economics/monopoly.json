@@ -1,0 +1,611 @@
+{
+  "id": "monopoly",
+  "title": "Максимум прибыли монополии",
+  "text": "Монополист сталкивается со спросом P = 80 − 2Q. Общие издержки TC = 40 + 8Q (рубли). Найдите выпуск, цену и прибыль, при которых прибыль максимальна. Почему оптимум — это MR = MC, а не P = MC?",
+  "reference_solution": "MC = dTC/dQ = 8 руб.\nTR = 80Q − 2Q², MR = 80 − 4Q.\nMR = MC: 80 − 4Q = 8, Q = 18.\nP = 80 − 2·18 = 44 руб.\nПрибыль = 44·18 − 40 − 8·18 = 608 руб.\nВ оптимуме MR = MC. Цена 44 больше MC 8, поэтому выпуск меньше конкурентного, где P = MC.",
+  "guidelines": "Производная функции прибыли — тот же оптимум, если в ответе есть MR = MC. Ошибка в MC не снимает баллы за верно пересчитанные Q, P и прибыль. Прибыль в тыс. руб. переводить в рубли. Допуск по прибыли ±0,5 руб.",
+  "max_score": 10,
+  "grading_mode": "practice",
+  "tolerance_abs": 0.01,
+  "tolerance_rel": 0.01,
+  "ecf_policy": "full_score",
+  "score_decimals": 2,
+  "rubric": {
+    "max_score": 10,
+    "entities": [
+      "P",
+      "Q",
+      "TC",
+      "MC",
+      "MR",
+      "Profit",
+      "прибыль"
+    ],
+    "checkpoints": [
+      {
+        "id": "mr",
+        "title": "Предельный доход",
+        "type": "formula",
+        "max_score": 1,
+        "depends_on": [],
+        "expected_values": [],
+        "expected_formula": "MR = 80 - 4*Q",
+        "rubric_criteria": [],
+        "common_mistakes": [
+          "MR = 80 - 2Q, перепутали с ценой"
+        ]
+      },
+      {
+        "id": "mc",
+        "title": "Предельные издержки",
+        "type": "numeric",
+        "max_score": 1,
+        "depends_on": [],
+        "expected_values": [
+          {
+            "quantity": "MC",
+            "value": 8,
+            "unit": "руб."
+          }
+        ],
+        "rubric_criteria": [],
+        "common_mistakes": [
+          "в MC попала постоянная 40"
+        ]
+      },
+      {
+        "id": "q",
+        "title": "Оптимальный выпуск",
+        "type": "numeric",
+        "max_score": 2,
+        "depends_on": [
+          "mc"
+        ],
+        "expected_values": [
+          {
+            "quantity": "Q",
+            "value": 18
+          }
+        ],
+        "expected_formula": "MC = 80 - 4*Q",
+        "rubric_criteria": [],
+        "common_mistakes": []
+      },
+      {
+        "id": "p",
+        "title": "Цена монополиста",
+        "type": "numeric",
+        "max_score": 2,
+        "depends_on": [
+          "q"
+        ],
+        "expected_values": [
+          {
+            "quantity": "P",
+            "value": 44,
+            "unit": "руб."
+          }
+        ],
+        "expected_formula": "P = 80 - 2*Q",
+        "rubric_criteria": [],
+        "common_mistakes": []
+      },
+      {
+        "id": "profit",
+        "title": "Максимальная прибыль",
+        "type": "numeric",
+        "max_score": 2,
+        "depends_on": [
+          "p",
+          "q"
+        ],
+        "expected_values": [
+          {
+            "quantity": "Profit",
+            "value": 608,
+            "unit": "руб."
+          }
+        ],
+        "expected_formula": "Profit = P*Q - 40 - 8*Q",
+        "rubric_criteria": [],
+        "common_mistakes": [],
+        "tolerance_abs": 0.5,
+        "tolerance_rel": 0.001
+      },
+      {
+        "id": "rule",
+        "title": "Условие максимума",
+        "type": "formula",
+        "max_score": 1,
+        "depends_on": [],
+        "expected_values": [],
+        "expected_formula": "MR = MC",
+        "rubric_criteria": [],
+        "common_mistakes": [
+          "оптимум записан как P = MC"
+        ]
+      },
+      {
+        "id": "above_mc",
+        "title": "Цена выше предельных издержек",
+        "type": "economic_logic",
+        "max_score": 1,
+        "depends_on": [],
+        "expected_values": [],
+        "expected_formula": null,
+        "rubric_criteria": [
+          "в оптимуме монополии P > MC, выпуск меньше, чем при P = MC"
+        ],
+        "common_mistakes": [
+          "P > MC означает, что выпуск надо увеличивать"
+        ]
+      }
+    ]
+  },
+  "submissions": [
+    {
+      "id": "profit_derivative",
+      "kind": "different_method",
+      "notes": "Оптимум через dπ/dQ = 0, с явной оговоркой, что это MR = MC.",
+      "text": "Запишу прибыль и возьму производную. MC = 8 руб. Profit = (80 - 2Q)*Q - 40 - 8Q = 72Q - 2Q^2 - 40. dProfit/dQ = 72 - 4Q = 0, отсюда Q = 18. Это то же правило MR = MC, потому что MR = 80 - 4*Q. P = 80 - 2*18 = 44 руб. Profit = 44*18 - 40 - 8*18 = 608 руб. Цена выше предельных издержек, поэтому выпуск меньше конкурентного.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "mc",
+            "quantity": "MC",
+            "raw_text": "MC = 8 руб.",
+            "value": 8,
+            "unit": "руб.",
+            "normalized_value": 8,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "q",
+            "quantity": "Q",
+            "raw_text": "Q = 18",
+            "value": 18,
+            "unit": null,
+            "normalized_value": 18,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "p",
+            "quantity": "P",
+            "raw_text": "P = 80 - 2*18 = 44 руб.",
+            "value": 44,
+            "unit": "руб.",
+            "normalized_value": 44,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "profit",
+            "quantity": "Profit",
+            "raw_text": "Profit = 44*18 - 40 - 8*18 = 608 руб.",
+            "value": 608,
+            "unit": "руб.",
+            "normalized_value": 608,
+            "normalized_unit": "руб."
+          }
+        ],
+        "formulas": [
+          {
+            "expression": "MR = 80 - 4*Q",
+            "notation": {},
+            "checkpoint_id": "mr"
+          },
+          {
+            "expression": "MR = MC",
+            "notation": {},
+            "checkpoint_id": "rule"
+          }
+        ],
+        "claims": [
+          {
+            "checkpoint_id": "above_mc",
+            "claim": "выпуск меньше конкурентного",
+            "quote": "выпуск меньше конкурентного"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "mr",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "mc",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "q",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "p",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "profit",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "rule",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "above_mc",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 9,
+        "max": 10
+      }
+    },
+    {
+      "id": "mc_slip",
+      "kind": "ecf",
+      "notes": "MC = 12 вместо 8. Выпуск, цена и прибыль пересчитаны из этого MC по верным формулам.",
+      "text": "Ошибочно взял MC = 12 руб., хотя формула MR = 80 - 4*Q верная и правило MR = MC тоже. 12 = 80 - 4Q, значит Q = 17. P = 80 - 2*17 = 46 руб. Profit = 46*17 - 40 - 8*17 = 606 руб. Цена выше предельных издержек, выпуск меньше конкурентного.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "mc",
+            "quantity": "MC",
+            "raw_text": "MC = 12 руб.",
+            "value": 12,
+            "unit": "руб.",
+            "normalized_value": 12,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "q",
+            "quantity": "Q",
+            "raw_text": "Q = 17",
+            "value": 17,
+            "unit": null,
+            "normalized_value": 17,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "p",
+            "quantity": "P",
+            "raw_text": "P = 80 - 2*17 = 46 руб.",
+            "value": 46,
+            "unit": "руб.",
+            "normalized_value": 46,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "profit",
+            "quantity": "Profit",
+            "raw_text": "Profit = 46*17 - 40 - 8*17 = 606 руб.",
+            "value": 606,
+            "unit": "руб.",
+            "normalized_value": 606,
+            "normalized_unit": "руб."
+          }
+        ],
+        "formulas": [
+          {
+            "expression": "MR = 80 - 4*Q",
+            "notation": {},
+            "checkpoint_id": "mr"
+          },
+          {
+            "expression": "MR = MC",
+            "notation": {},
+            "checkpoint_id": "rule"
+          }
+        ],
+        "claims": [
+          {
+            "checkpoint_id": "above_mc",
+            "claim": "выпуск меньше конкурентного",
+            "quote": "выпуск меньше конкурентного"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "mr",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "mc",
+          "status": "incorrect",
+          "score": 0,
+          "cascade_from": []
+        },
+        {
+          "id": "q",
+          "status": "methodologically_correct",
+          "score": 2,
+          "cascade_from": [
+            "mc"
+          ]
+        },
+        {
+          "id": "p",
+          "status": "methodologically_correct",
+          "score": 2,
+          "cascade_from": [
+            "q"
+          ]
+        },
+        {
+          "id": "profit",
+          "status": "methodologically_correct",
+          "score": 2,
+          "cascade_from": [
+            "p",
+            "q"
+          ]
+        },
+        {
+          "id": "rule",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "above_mc",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 7,
+        "max": 9.5
+      }
+    },
+    {
+      "id": "price_equals_mc",
+      "kind": "wrong_formula",
+      "notes": "Условие максимума заменено на P = MC. Цена и прибыль согласованы уже с неверным выпуском.",
+      "text": "MC = 8 руб. и MR = 80 - 4*Q я нашёл, но оптимум записал как P = MC. 80 - 2Q = 8, поэтому Q = 36. Тогда P = 80 - 2*36 = 8 руб. Profit = 8*36 - 40 - 8*36 = -40 руб. Раз P = MC, фирма в конкурентном оптимуме.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "mc",
+            "quantity": "MC",
+            "raw_text": "MC = 8 руб.",
+            "value": 8,
+            "unit": "руб.",
+            "normalized_value": 8,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "q",
+            "quantity": "Q",
+            "raw_text": "Q = 36",
+            "value": 36,
+            "unit": null,
+            "normalized_value": 36,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "p",
+            "quantity": "P",
+            "raw_text": "P = 80 - 2*36 = 8 руб.",
+            "value": 8,
+            "unit": "руб.",
+            "normalized_value": 8,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "profit",
+            "quantity": "Profit",
+            "raw_text": "Profit = 8*36 - 40 - 8*36 = -40 руб.",
+            "value": -40,
+            "unit": "руб.",
+            "normalized_value": -40,
+            "normalized_unit": "руб."
+          }
+        ],
+        "formulas": [
+          {
+            "expression": "MR = 80 - 4*Q",
+            "notation": {},
+            "checkpoint_id": "mr"
+          },
+          {
+            "expression": "P = MC",
+            "notation": {},
+            "checkpoint_id": "rule"
+          }
+        ],
+        "claims": [
+          {
+            "checkpoint_id": "above_mc",
+            "claim": "фирма в конкурентном оптимуме",
+            "quote": "фирма в конкурентном оптимуме"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "mr",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "mc",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "q",
+          "status": "incorrect",
+          "score": 0,
+          "cascade_from": []
+        },
+        {
+          "id": "p",
+          "status": "methodologically_correct",
+          "score": 2,
+          "cascade_from": [
+            "q"
+          ]
+        },
+        {
+          "id": "profit",
+          "status": "methodologically_correct",
+          "score": 2,
+          "cascade_from": [
+            "p",
+            "q"
+          ]
+        },
+        {
+          "id": "rule",
+          "status": "incorrect",
+          "score": 0,
+          "cascade_from": []
+        },
+        {
+          "id": "above_mc",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 4,
+        "max": 7
+      }
+    },
+    {
+      "id": "profit_in_thousands",
+      "kind": "units",
+      "notes": "Прибыль записана как 0,608 тыс. руб. при канонической единице рубли.",
+      "text": "MC = 8 руб. MR = 80 - 4*Q, правило MR = MC. Q = 18. P = 80 - 2*18 = 44 руб. Прибыль Profit = 0.608 тыс. руб. Цена выше предельных издержек, выпуск меньше конкурентного.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "mc",
+            "quantity": "MC",
+            "raw_text": "MC = 8 руб.",
+            "value": 8,
+            "unit": "руб.",
+            "normalized_value": 8,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "q",
+            "quantity": "Q",
+            "raw_text": "Q = 18",
+            "value": 18,
+            "unit": null,
+            "normalized_value": 18,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "p",
+            "quantity": "P",
+            "raw_text": "P = 80 - 2*18 = 44 руб.",
+            "value": 44,
+            "unit": "руб.",
+            "normalized_value": 44,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "profit",
+            "quantity": "Profit",
+            "raw_text": "Profit = 0.608 тыс. руб.",
+            "value": 0.608,
+            "unit": "тыс. руб.",
+            "normalized_value": 0.608,
+            "normalized_unit": "тыс. руб."
+          }
+        ],
+        "formulas": [
+          {
+            "expression": "MR = 80 - 4*Q",
+            "notation": {},
+            "checkpoint_id": "mr"
+          },
+          {
+            "expression": "MR = MC",
+            "notation": {},
+            "checkpoint_id": "rule"
+          }
+        ],
+        "claims": [
+          {
+            "checkpoint_id": "above_mc",
+            "claim": "выпуск меньше конкурентного",
+            "quote": "выпуск меньше конкурентного"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "mr",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "mc",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "q",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "p",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "profit",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "rule",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "above_mc",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 9,
+        "max": 10
+      }
+    }
+  ]
+}

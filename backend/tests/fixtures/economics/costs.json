@@ -1,0 +1,467 @@
+{
+  "id": "costs",
+  "title": "TC, AC и MC в точке выпуска",
+  "text": "Общие издержки фирмы TC(Q) = 50 + 6Q + Q² (рубли). Выпуск Q = 4. Найдите общие, средние и предельные издержки. Средние издержки в этой точке растут или падают?",
+  "reference_solution": "TC(4) = 50 + 6·4 + 4² = 50 + 24 + 16 = 90 руб.\nAC = TC/Q = 90/4 = 22,5 руб.\nMC = dTC/dQ = 6 + 2Q = 6 + 8 = 14 руб.\nTC = FC + VC, FC = 50, VC = 6Q + Q².\nMC = 14 < AC = 22,5, поэтому средние издержки в этой точке ещё падают.",
+  "guidelines": "AC = AFC + AVC засчитывать наравне с TC/Q. Ошибка в TC не снимает балл за AC = TC/Q от своего TC и не портит независимо посчитанный MC. 0,09 тыс. руб. — это 90 руб.",
+  "max_score": 8,
+  "grading_mode": "practice",
+  "tolerance_abs": 0.01,
+  "tolerance_rel": 0.01,
+  "ecf_policy": "full_score",
+  "score_decimals": 2,
+  "rubric": {
+    "max_score": 8,
+    "entities": [
+      "Q",
+      "TC",
+      "AC",
+      "MC",
+      "FC",
+      "VC"
+    ],
+    "checkpoints": [
+      {
+        "id": "tc",
+        "title": "Общие издержки",
+        "type": "numeric",
+        "max_score": 2,
+        "depends_on": [],
+        "expected_values": [
+          {
+            "quantity": "TC",
+            "value": 90,
+            "unit": "руб."
+          }
+        ],
+        "rubric_criteria": [],
+        "common_mistakes": [
+          "4² посчитан как 12 или 8"
+        ]
+      },
+      {
+        "id": "ac",
+        "title": "Средние издержки",
+        "type": "numeric",
+        "max_score": 2,
+        "depends_on": [
+          "tc"
+        ],
+        "expected_values": [
+          {
+            "quantity": "AC",
+            "value": 22.5,
+            "unit": "руб."
+          }
+        ],
+        "expected_formula": "AC = TC/4",
+        "rubric_criteria": [],
+        "common_mistakes": []
+      },
+      {
+        "id": "mc",
+        "title": "Предельные издержки",
+        "type": "numeric",
+        "max_score": 2,
+        "depends_on": [],
+        "expected_values": [
+          {
+            "quantity": "MC",
+            "value": 14,
+            "unit": "руб."
+          }
+        ],
+        "expected_formula": "MC = 6 + 2*4",
+        "rubric_criteria": [],
+        "common_mistakes": [
+          "MC = TC/Q"
+        ]
+      },
+      {
+        "id": "split",
+        "title": "Состав общих издержек",
+        "type": "formula",
+        "max_score": 1,
+        "depends_on": [],
+        "expected_values": [],
+        "expected_formula": "TC = FC + VC",
+        "rubric_criteria": [],
+        "common_mistakes": [
+          "TC = FC * VC"
+        ]
+      },
+      {
+        "id": "falling",
+        "title": "Средние издержки падают",
+        "type": "economic_logic",
+        "max_score": 1,
+        "depends_on": [],
+        "expected_values": [],
+        "expected_formula": null,
+        "rubric_criteria": [
+          "MC < AC, поэтому AC в этой точке убывает"
+        ],
+        "common_mistakes": [
+          "AC и MC сравнили наоборот и решили, что AC растёт"
+        ]
+      }
+    ]
+  },
+  "submissions": [
+    {
+      "id": "afc_plus_avc",
+      "kind": "different_method",
+      "notes": "AC собран как AFC + AVC, MC — как производная только переменных издержек.",
+      "text": "Разложу средние. TC = FC + VC = 90 руб. при Q = 4: FC = 50, VC = 6*4 + 16 = 40. AFC = 12.5, AVC = 10, значит AC = 22.5 руб. MC беру как производную VC, постоянные исчезают: MC = 6 + 2*4 = 14 руб. 14 < 22.5, средние издержки падают.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "tc",
+            "quantity": "TC",
+            "raw_text": "TC = FC + VC = 90 руб.",
+            "value": 90,
+            "unit": "руб.",
+            "normalized_value": 90,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "ac",
+            "quantity": "AC",
+            "raw_text": "AC = 22.5 руб.",
+            "value": 22.5,
+            "unit": "руб.",
+            "normalized_value": 22.5,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "mc",
+            "quantity": "MC",
+            "raw_text": "MC = 6 + 2*4 = 14 руб.",
+            "value": 14,
+            "unit": "руб.",
+            "normalized_value": 14,
+            "normalized_unit": "руб."
+          }
+        ],
+        "formulas": [
+          {
+            "expression": "TC = FC + VC",
+            "notation": {},
+            "checkpoint_id": "split"
+          }
+        ],
+        "claims": [
+          {
+            "checkpoint_id": "falling",
+            "claim": "средние издержки падают",
+            "quote": "средние издержки падают"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "tc",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "ac",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "mc",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "split",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "falling",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 7,
+        "max": 8
+      }
+    },
+    {
+      "id": "square_slip",
+      "kind": "ecf",
+      "notes": "Квадрат выпуска испорчен, AC = TC/Q посчитан от своих 86, MC найден отдельно и верно.",
+      "text": "4² посчитал как 12. TC = 50 + 24 + 12 = 86 руб. AC = 86/4 = 21.5 руб. Формула TC = FC + VC. MC = 6 + 2*4 = 14 руб. от квадрата не зависит. 14 < 21.5, средние издержки падают.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "tc",
+            "quantity": "TC",
+            "raw_text": "TC = 50 + 24 + 12 = 86 руб.",
+            "value": 86,
+            "unit": "руб.",
+            "normalized_value": 86,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "ac",
+            "quantity": "AC",
+            "raw_text": "AC = 86/4 = 21.5 руб.",
+            "value": 21.5,
+            "unit": "руб.",
+            "normalized_value": 21.5,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "mc",
+            "quantity": "MC",
+            "raw_text": "MC = 6 + 2*4 = 14 руб.",
+            "value": 14,
+            "unit": "руб.",
+            "normalized_value": 14,
+            "normalized_unit": "руб."
+          }
+        ],
+        "formulas": [
+          {
+            "expression": "TC = FC + VC",
+            "notation": {},
+            "checkpoint_id": "split"
+          }
+        ],
+        "claims": [
+          {
+            "checkpoint_id": "falling",
+            "claim": "средние издержки падают",
+            "quote": "средние издержки падают"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "tc",
+          "status": "incorrect",
+          "score": 0,
+          "cascade_from": []
+        },
+        {
+          "id": "ac",
+          "status": "methodologically_correct",
+          "score": 2,
+          "cascade_from": [
+            "tc"
+          ]
+        },
+        {
+          "id": "mc",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "split",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "falling",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 5,
+        "max": 6.5
+      }
+    },
+    {
+      "id": "mc_equals_average",
+      "kind": "wrong_formula",
+      "notes": "MC записан как TC/Q. Число совпало бы с AC, но не с производной.",
+      "text": "TC = 90 руб., AC = 22.5 руб., TC = FC + VC. Предельные издержки путаю со средними: MC = TC/Q = 22.5 руб. Раз MC = AC, средние издержки в минимуме и больше не падают.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "tc",
+            "quantity": "TC",
+            "raw_text": "TC = 90 руб.",
+            "value": 90,
+            "unit": "руб.",
+            "normalized_value": 90,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "ac",
+            "quantity": "AC",
+            "raw_text": "AC = 22.5 руб.",
+            "value": 22.5,
+            "unit": "руб.",
+            "normalized_value": 22.5,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "mc",
+            "quantity": "MC",
+            "raw_text": "MC = TC/Q = 22.5 руб.",
+            "value": 22.5,
+            "unit": "руб.",
+            "normalized_value": 22.5,
+            "normalized_unit": "руб."
+          }
+        ],
+        "formulas": [
+          {
+            "expression": "MC = TC/Q",
+            "notation": {},
+            "checkpoint_id": "mc"
+          },
+          {
+            "expression": "TC = FC + VC",
+            "notation": {},
+            "checkpoint_id": "split"
+          }
+        ],
+        "claims": [
+          {
+            "checkpoint_id": "falling",
+            "claim": "больше не падают",
+            "quote": "больше не падают"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "tc",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "ac",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "mc",
+          "status": "incorrect",
+          "score": 0,
+          "cascade_from": []
+        },
+        {
+          "id": "split",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "falling",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 4,
+        "max": 5.5
+      }
+    },
+    {
+      "id": "tc_in_thousands",
+      "kind": "units",
+      "notes": "Общие издержки записаны как 0,09 тыс. руб. вместо 90 руб.",
+      "text": "TC = 0.09 тыс. руб. AC = 22.5 руб. = TC/Q. MC = 6 + 2*4 = 14 руб. TC = FC + VC. 14 < 22.5, средние издержки падают.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "tc",
+            "quantity": "TC",
+            "raw_text": "TC = 0.09 тыс. руб.",
+            "value": 0.09,
+            "unit": "тыс. руб.",
+            "normalized_value": 0.09,
+            "normalized_unit": "тыс. руб."
+          },
+          {
+            "checkpoint_id": "ac",
+            "quantity": "AC",
+            "raw_text": "AC = 22.5 руб.",
+            "value": 22.5,
+            "unit": "руб.",
+            "normalized_value": 22.5,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "mc",
+            "quantity": "MC",
+            "raw_text": "MC = 6 + 2*4 = 14 руб.",
+            "value": 14,
+            "unit": "руб.",
+            "normalized_value": 14,
+            "normalized_unit": "руб."
+          }
+        ],
+        "formulas": [
+          {
+            "expression": "TC = FC + VC",
+            "notation": {},
+            "checkpoint_id": "split"
+          }
+        ],
+        "claims": [
+          {
+            "checkpoint_id": "falling",
+            "claim": "средние издержки падают",
+            "quote": "средние издержки падают"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "tc",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "ac",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "mc",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "split",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "falling",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 7,
+        "max": 8
+      }
+    }
+  ]
+}
