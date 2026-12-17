@@ -9,6 +9,9 @@ optional guidelines. It does not see student work.
 The returned ``Rubric`` must validate. Checkpoint ``max_score`` values sum to
 ``max_score``. ``depends_on`` lists earlier checkpoint ids only. Hybrid
 checkpoints set both ``deterministic_max_score`` and ``logic_max_score``.
+
+Call ``app.llm.structured.complete_structured`` with ``ModelRole.STRONG`` and
+``response_model=Rubric``. This stage does not pass ``student_text``.
 """
 
 from app.grading.contracts import Rubric

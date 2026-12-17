@@ -14,6 +14,7 @@ backend/app/
   db/session.py           sync engine, get_db()
   llm/base.py             LLMProvider, request/response, errors
   llm/mock.py             MockLLMProvider
+  llm/structured.py       strict JSON helper for the four grading agents
   grading/contracts.py    Pydantic documents for every stage
   grading/hashing.py      normalized_submission_hash (implemented)
   grading/safety.py       student-text wrapping and quote check (implemented)
@@ -81,7 +82,7 @@ LLMProvider.complete(request: LLMRequest) -> LLMResponse
 
 `MockLLMProvider(script=[...], default="{}")` replays scripted strings and records `calls`. CI uses it. The GigaChat adapter (OAuth, backoff on 429 and timeouts) implements `LLMProvider` later and does not change this signature.
 
-A later helper next to `app/llm` should: validate JSON against the stage model, retry once with the validation error in the next user message, then stop and surface `needs_manual_review` instead of a partial score. That helper is not in this tree yet.
+`app.llm.structured.complete_structured` is the call the four grading agents share. It takes the provider, a `ModelRole`, a system prompt, user content, and a Pydantic model. The system prompt starts with `INJECTION_SAFETY_PREAMBLE` and includes the model's JSON Schema. The helper extracts JSON from code fences or surrounding text, validates it, and on failure retries with that validation error (`retries`, default 1 extra attempt). Temperature defaults to 0.1 and stays in 0.0–0.2. When the retries are exhausted it returns `StructuredResult` with `value=None`, `needs_manual_review=True`, and `error` set to the last failure. It does not return a partial score. Pass the raw submission as `student_text`; the helper wraps it with `wrap_student_submission`.
 
 ## Grading contracts
 
@@ -137,7 +138,7 @@ Example rubric body:
 
 **1. `build_rubric`** (`rubric_builder.py`). Offline, on task create/update. Strong model. Sees the task text, reference, max score, guidelines. Does not see student work. Returns a `Rubric`. Persist it. Do not call it from the per-submission path.
 
-**2. `normalize_submission`** (`normalizer.py`). Fast model, once per submission. Wrap the student text with `wrap_student_submission` (`<student_submission>` ... `</student_submission>`). System prompts treat the inside as data, not instructions. Send rubric entities and checkpoint ids, not the reference solution. Unit conversion happens here (`0.25` vs `25%`, `тыс. руб.` vs `руб.`) into the canonical unit. Quotes are exact substrings. The deterministic layer must not parse units again.
+**2. `normalize_submission`** (`normalizer.py`). Fast model, once per submission. Pass the student text as `student_text` to `complete_structured`, which wraps it with `wrap_student_submission` (`<student_submission>` ... `</student_submission>`). Closing tags inside the student text are escaped so the wrapper cannot be closed early. System prompts treat the inside as data, not instructions. Send rubric entities and checkpoint ids, not the reference solution. Unit conversion happens here (`0.25` vs `25%`, `тыс. руб.` vs `руб.`) into the canonical unit. Quotes are exact substrings. The deterministic layer must not parse units again.
 
 **3A. `grade_deterministic`** (`deterministic.py`). Pure Python. No model.
 

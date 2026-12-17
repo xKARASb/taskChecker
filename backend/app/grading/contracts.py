@@ -1,9 +1,9 @@
 """Strict JSON contracts for every grading stage.
 
 LLM responses and stored rubric/report documents must validate as these models.
-Unknown fields are rejected (``extra="forbid"``). On a failed validation the
-structured-output helper (later, under ``app/llm``) retries once with the
-validation error, then returns a safe fallback flagged ``needs_manual_review``.
+Unknown fields are rejected (``extra="forbid"``). On a failed validation
+``app.llm.structured.complete_structured`` retries with the validation error,
+then returns a fallback flagged ``needs_manual_review`` and no partial score.
 
 Import the ORM row under another name. This module's ``Rubric`` is the document,
 not the database row:

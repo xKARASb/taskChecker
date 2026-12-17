@@ -12,8 +12,18 @@ from app.llm.base import (
     ModelRole,
 )
 from app.llm.mock import MockLLMProvider
+from app.llm.structured import (
+    DEFAULT_RETRIES,
+    DEFAULT_TEMPERATURE,
+    INJECTION_SAFETY_PREAMBLE,
+    StructuredResult,
+    complete_structured,
+)
 
 __all__ = [
+    "DEFAULT_RETRIES",
+    "DEFAULT_TEMPERATURE",
+    "INJECTION_SAFETY_PREAMBLE",
     "LLMError",
     "LLMMessage",
     "LLMNetworkError",
@@ -24,4 +34,6 @@ __all__ = [
     "LLMTimeoutError",
     "MockLLMProvider",
     "ModelRole",
+    "StructuredResult",
+    "complete_structured",
 ]

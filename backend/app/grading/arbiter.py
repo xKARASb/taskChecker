@@ -17,6 +17,10 @@ work. ``grading_mode=exam`` may include the reference and sets
 ``spoiler_included=True`` when it does.
 
 If either input has ``needs_manual_review``, keep that flag on the report.
+
+Call ``app.llm.structured.complete_structured`` with ``ModelRole.STRONG`` and
+``response_model=FinalReport``. Do not pass the raw submission as
+``student_text``.
 """
 
 from app.grading.contracts import DeterministicResult, FinalReport, GradingMode, LogicGrade, Rubric

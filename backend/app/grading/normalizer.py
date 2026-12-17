@@ -12,6 +12,10 @@ must be an exact substring of ``student_text``.
 
 Set ``NormalizedSubmission.content_hash`` from ``normalized_submission_hash``
 after validation, or leave it empty and let the pipeline fill it.
+
+Call ``app.llm.structured.complete_structured`` with ``ModelRole.FAST``,
+``response_model=NormalizedSubmission``, and the raw submission as
+``student_text``.
 """
 
 from app.grading.contracts import NormalizedSubmission, Rubric
