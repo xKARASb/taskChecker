@@ -7,7 +7,7 @@ Environment variables (see the repo ``.env.example``):
 - ``GIGACHAT_MODEL_FAST`` — normalization
 - ``GIGACHAT_MODEL_STRONG`` — rubric builder, logic grader, arbiter
 - ``CORS_ORIGINS`` — comma-separated browser origins
-- ``JWT_SECRET``, ``JWT_ALGORITHM``, ``JWT_TTL_SECONDS`` — teacher auth (later)
+- ``JWT_SECRET``, ``JWT_ALGORITHM``, ``JWT_TTL_SECONDS`` — teacher access tokens
 """
 
 from functools import lru_cache

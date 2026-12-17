@@ -10,6 +10,12 @@ backend/app/
   config.py               Settings from the environment
   api/router.py           include feature routers here, one line each
   api/health.py           GET /health
+  api/auth.py             POST /api/auth/register, POST /api/auth/login, GET /api/auth/me
+  api/tasks.py            teacher task CRUD; GET /public/tasks/{share_token}
+  api/deps.py             bearer token to Teacher
+  api/schemas.py          auth and task bodies
+  api/rubric_hook.py      schedule_rubric_build (no-op until Stage 1)
+  auth/security.py        Argon2id passwords, JWT access tokens
   db/models.py            Teacher, Task, Rubric, Submission, GradingResult
   db/session.py           sync engine, get_db()
   llm/base.py             LLMProvider, request/response, errors
@@ -64,13 +70,37 @@ Sync SQLAlchemy 2. UUIDs are primary keys. JSON columns are JSON on SQLite and J
 
 Bump `version` when the statement, reference, max score, guidelines, grading mode, tolerances, ECF policy, or `score_decimals` change. Title and share token do not bump it. A new version needs a new rubric row. Old submissions keep the version they were graded against.
 
-**Rubric** (`rubrics`): `task_id`, `task_version`, `body` (the Pydantic `Rubric` JSON). Unique on `(task_id, task_version)`. Written when the task is saved, not per submission.
+**Rubric** (`rubrics`): `task_id`, `task_version`, `body` (the Pydantic `Rubric` JSON). Unique on `(task_id, task_version)`. Written when the task is saved, not per submission. The task API calls `schedule_rubric_build` at that moment; the call does not insert a row until Stage 1 is implemented.
 
 **GradingResult** (`grading_results`): cache key `(task_id, task_version, normalized_hash)` unique. `report` is the `FinalReport` JSON, plus `final_score` and `needs_manual_review`.
 
 **Submission** (`submissions`): `student_name`, `text` (untrusted, the quote source of truth), `status` (`pending`, `grading`, `graded`, `needs_manual_review`, `failed`), `normalized_hash` nullable, `grading_result_id` nullable, `ON DELETE SET NULL`.
 
 Deleting a task cascades to rubrics, submissions, and grading results.
+
+## API
+
+Teacher auth and task management. There are no submission routes. `GET /health` stays at the root and does not use the database.
+
+Passwords are hashed with Argon2id (`time_cost=2`, `memory_cost=19456`, `parallelism=1`) and stored in `teachers.password_hash`. Responses never include the hash. Access tokens are JWTs (`JWT_SECRET`, `JWT_ALGORITHM`, `JWT_TTL_SECONDS`) whose `sub` is the teacher id. Send `Authorization: Bearer <access_token>` on every teacher route except register and login. Email is stored lowercase.
+
+| Method | Path | Auth | Behavior |
+| --- | --- | --- | --- |
+| POST | `/api/auth/register` | no | Body: `email`, `password` (8–128), `name`. 201 `{access_token, token_type: "bearer", teacher: {id, email, name}}`. 409 if the email is taken. |
+| POST | `/api/auth/login` | no | Body: `email`, `password`. 200 with the same shape. 401 `Invalid email or password` for an unknown email or a bad password. |
+| GET | `/api/auth/me` | yes | `{id, email, name}` for the token's teacher. 401 if the token is missing, expired, or unknown. |
+| POST | `/api/tasks` | yes | Create a task. Body: `title`, `text`, `reference_solution`, `max_score` (> 0), optional `guidelines`, `grading_mode` (`practice` \| `exam`, default `practice`), `tolerance_abs` and `tolerance_rel` (default `0.01`; `null` turns that bound off), `ecf_policy` (`full_score` \| `zero`, default `full_score`), `score_decimals` (0–6, default 2). `version` starts at 1. `share_token` is `secrets.token_urlsafe(32)` and is not accepted from the client. 201 returns the teacher task view. |
+| GET | `/api/tasks` | yes | Tasks owned by the caller, newest first. |
+| GET | `/api/tasks/{task_id}` | yes | Teacher view, including `reference_solution` and grading settings. 404 for a missing id or another teacher's task. |
+| PATCH | `/api/tasks/{task_id}` | yes | Partial update. Omitted fields stay. `guidelines`, `tolerance_abs`, and `tolerance_rel` may be set to `null`. Bumps `version` when `text`, `reference_solution`, `max_score`, `guidelines`, `grading_mode`, `tolerance_abs`, `tolerance_rel`, `ecf_policy`, or `score_decimals` actually change. Title does not. |
+| DELETE | `/api/tasks/{task_id}` | yes | 204. Cascades. 404 when the caller does not own the task. |
+| GET | `/public/tasks/{share_token}` | no | Student view only: `id`, `title`, `text`, `max_score`, `grading_mode`, `share_token`. Never `reference_solution`, `guidelines`, tolerances, ECF policy, the teacher, or a rubric. 404 when the token is unknown. |
+
+The teacher task view is `id`, `title`, `text`, `reference_solution`, `max_score`, `guidelines`, `version`, `share_token`, `grading_mode`, `tolerance_abs`, `tolerance_rel`, `ecf_policy`, `score_decimals`, `created_at`, `updated_at`. It does not include a rubric.
+
+`schedule_rubric_build(task_id, task_version)` in `app/api/rubric_hook.py` runs after create and after a version bump. It is the Stage 1 trigger.
+
+TODO: implement it by calling `build_rubric` and inserting a `rubrics` row for that task version. The function is a no-op until then, so saving a task does not call the LLM and does not write `rubrics`.
 
 ## LLM boundary
 
