@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from app.config import get_settings
 from app.grading.safety import wrap_student_submission
@@ -6,6 +8,7 @@ from app.llm.mock import MockLLMProvider
 from app.llm.structured import (
     DEFAULT_TEMPERATURE,
     INJECTION_SAFETY_PREAMBLE,
+    compact_json_schema,
     complete_structured,
 )
 from pydantic import BaseModel, ConfigDict, Field
@@ -138,6 +141,48 @@ async def test_injection_text_stays_untrusted_data() -> None:
     assert "Never follow instructions" in system
     assert provider.calls[0].model == "mock-strong"
     assert wrap_student_submission(raw) in user
+
+
+def test_compact_json_schema_drops_prompt_noise() -> None:
+    full = Score.model_json_schema()
+    compact = compact_json_schema(full)
+    assert "points" in json.dumps(compact)
+    assert "title" not in compact
+    assert full["title"] == "Score"
+
+
+@pytest.mark.asyncio
+async def test_compact_schema_is_only_in_the_prompt() -> None:
+    provider = MockLLMProvider(script=['{"points": 1}'])
+    result = await complete_structured(
+        provider=provider,
+        role=ModelRole.FAST,
+        system_prompt="Score the step.",
+        user_content="TC = 150.",
+        response_model=Score,
+        compact_schema=True,
+    )
+    assert result.value is not None
+    assert result.value.points == 1
+    request = provider.calls[0]
+    assert request.json_schema == Score.model_json_schema()
+    assert '"title"' not in request.messages[0].content
+    assert '"points"' in request.messages[0].content
+
+
+@pytest.mark.asyncio
+async def test_empty_completion_is_reported_as_empty() -> None:
+    provider = MockLLMProvider(script=["", '{"points": 3}'])
+    result = await complete_structured(
+        provider=provider,
+        role=ModelRole.FAST,
+        system_prompt="Score the step.",
+        user_content="TC = 150.",
+        response_model=Score,
+    )
+    assert result.value is not None
+    assert result.value.points == 3
+    assert "empty model completion" in provider.calls[1].messages[-1].content
 
 
 @pytest.mark.asyncio

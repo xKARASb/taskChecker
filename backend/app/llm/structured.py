@@ -65,6 +65,7 @@ async def complete_structured(
     retries: int = DEFAULT_RETRIES,
     model: str | None = None,
     student_text: str | None = None,
+    compact_schema: bool = False,
 ) -> StructuredResult[T]:
     """Ask ``provider`` for ``response_model`` as strict JSON.
 
@@ -76,6 +77,12 @@ async def complete_structured(
 
     ``student_text``, when given, is appended via ``wrap_student_submission``.
     Do not wrap it again inside ``user_content``.
+
+    ``compact_schema`` drops titles, descriptions, and defaults from the schema
+    copied into the prompt. The request still carries the full schema for
+    providers that constrain decoding. GigaChat-2 answers an ordinary
+    submission with an empty string (``finish_reason`` stop, two completion
+    tokens, no role) when that prompt contains the verbose Pydantic schema.
     """
 
     _require_model(response_model)
@@ -83,7 +90,14 @@ async def complete_structured(
     retries = _require_retries(retries)
     schema = response_model.model_json_schema()
     messages: list[LLMMessage] = [
-        LLMMessage(role="system", content=_system_message(system_prompt, response_model)),
+        LLMMessage(
+            role="system",
+            content=_system_message(
+                system_prompt,
+                response_model,
+                compact_schema=compact_schema,
+            ),
+        ),
         LLMMessage(role="user", content=_compose_user_content(user_content, student_text)),
     ]
     last_error = "no response"
@@ -97,6 +111,8 @@ async def complete_structured(
             )
         )
         try:
+            if response.content.strip() == "":
+                raise json.JSONDecodeError("empty model completion", response.content, 0)
             value = _validate_content(response.content, response_model)
         except (json.JSONDecodeError, ValidationError) as exc:
             last_error = _format_error(exc)
@@ -140,8 +156,44 @@ def _resolve_model(role: ModelRole, model: str | None) -> str:
     return get_settings().model_name(role)
 
 
-def _system_message(system_prompt: str, response_model: type[BaseModel]) -> str:
-    schema = json.dumps(response_model.model_json_schema(), ensure_ascii=False, indent=2)
+_SCHEMA_PROMPT_KEYS = frozenset({"title", "description", "default", "examples"})
+
+
+def compact_json_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Schema structure without titles, descriptions, or defaults.
+
+    Those fields are what push the normalizer prompt over the size that makes
+    GigaChat-2 return an empty completion. Constraints (``type``, ``required``,
+    ``$ref``) stay.
+    """
+
+    def walk(node: Any) -> Any:
+        if isinstance(node, dict):
+            return {
+                key: walk(value)
+                for key, value in node.items()
+                if key not in _SCHEMA_PROMPT_KEYS
+            }
+        if isinstance(node, list):
+            return [walk(item) for item in node]
+        return node
+
+    walked = walk(schema)
+    if isinstance(walked, dict):
+        return walked
+    return schema
+
+
+def _system_message(
+    system_prompt: str,
+    response_model: type[BaseModel],
+    *,
+    compact_schema: bool = False,
+) -> str:
+    schema_obj = response_model.model_json_schema()
+    if compact_schema:
+        schema_obj = compact_json_schema(schema_obj)
+    schema = json.dumps(schema_obj, ensure_ascii=False, indent=2)
     contract = (
         "Reply with strict JSON only: one JSON value, no markdown fence and no prose. "
         "It must validate against this JSON Schema:\n"
