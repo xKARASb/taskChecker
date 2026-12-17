@@ -8,7 +8,7 @@ Environment variables (see the repo ``.env.example``):
 - ``GIGACHAT_MODEL_FAST`` — normalization
 - ``GIGACHAT_MODEL_STRONG`` — rubric builder, logic grader, arbiter
 - ``GIGACHAT_AUTH_URL`` / ``GIGACHAT_BASE_URL`` — token and chat endpoints
-- ``GIGACHAT_SSL_VERIFY`` — ``true``, ``false``, or a path to the Sber/MinDigit CA bundle
+- ``GIGACHAT_SSL_VERIFY`` — bundled Минцифры root (default), ``true``, or ``false``
 - ``CORS_ORIGINS`` — comma-separated browser origins
 - ``JWT_SECRET``, ``JWT_ALGORITHM``, ``JWT_TTL_SECONDS`` — teacher access tokens
 """
@@ -34,8 +34,8 @@ class Settings(BaseSettings):
     gigachat_model_strong: str = "GigaChat-2-Pro"
     gigachat_auth_url: str = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
     gigachat_base_url: str = "https://api.giga.chat/v1"
-    # ``true`` / ``false`` or a filesystem path to a CA bundle (НУЦ Минцифры / Sber).
-    gigachat_ssl_verify: str = "true"
+    # Bundled Russian Trusted Root CA, ``true`` (default store plus that root), or ``false``.
+    gigachat_ssl_verify: str = "app/certs/russian-trusted-root-ca.pem"
     gigachat_timeout_seconds: float = 60.0
     gigachat_max_retries: int = 3
     gigachat_retry_base_seconds: float = 0.5

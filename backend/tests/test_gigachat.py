@@ -1,7 +1,10 @@
+import hashlib
 import json
 import random
+import ssl
 from datetime import UTC, datetime
 from email.utils import format_datetime
+from pathlib import Path
 
 import httpx
 import pytest
@@ -17,7 +20,7 @@ from app.llm.base import (
     ModelRole,
 )
 from app.llm.factory import create_llm_provider
-from app.llm.gigachat import GigaChatProvider, parse_retry_after
+from app.llm.gigachat import BUNDLED_CA_BUNDLE, GigaChatProvider, parse_retry_after
 from app.llm.mock import MockLLMProvider
 
 AUTH = "https://auth.example/oauth"
@@ -98,9 +101,24 @@ def test_parse_retry_after_seconds_and_http_date() -> None:
 
 def test_ssl_verify_accepts_bool_and_ca_path() -> None:
     assert GigaChatProvider(_settings(gigachat_ssl_verify="false")).ssl_verify is False
-    assert GigaChatProvider(_settings(gigachat_ssl_verify="true")).ssl_verify is True
-    path = "/etc/ssl/certs/russian-trusted-ca.pem"
+    verified = GigaChatProvider(_settings(gigachat_ssl_verify="true")).ssl_verify
+    assert isinstance(verified, ssl.SSLContext)
+    path = "/etc/ssl/certs/custom-ca.pem"
     assert GigaChatProvider(_settings(gigachat_ssl_verify=path)).ssl_verify == path
+
+
+def test_default_ca_bundle_is_the_mincifry_root() -> None:
+    provider = GigaChatProvider(
+        _settings(gigachat_ssl_verify="app/certs/russian-trusted-root-ca.pem")
+    )
+    resolved = Path(str(provider.ssl_verify))
+    assert resolved == BUNDLED_CA_BUNDLE.resolve()
+    pem = resolved.read_text()
+    start = pem.index("-----BEGIN CERTIFICATE-----")
+    end = pem.index("-----END CERTIFICATE-----") + len("-----END CERTIFICATE-----")
+    der = ssl.PEM_cert_to_DER_cert(pem[start:end] + "\n")
+    digest = hashlib.sha256(der).hexdigest()
+    assert digest == "d26d2d0231b7c39f92cc738512ba54103519e4405d68b5bd703e9788ca8ecf31"
 
 
 def test_empty_credentials_are_rejected() -> None:

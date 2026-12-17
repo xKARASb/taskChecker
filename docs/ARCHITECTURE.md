@@ -60,7 +60,7 @@ Grading modules do not import SQLAlchemy. The HTTP layer maps a `Task` row to `T
 | `GIGACHAT_MODEL_STRONG` | Rubric builder, logic grader, arbiter. `ModelRole.STRONG`. |
 | `GIGACHAT_AUTH_URL` | Token endpoint. Default `https://ngw.devices.sberbank.ru:9443/api/v2/oauth`. |
 | `GIGACHAT_BASE_URL` | Chat API. Default `https://api.giga.chat/v1`. |
-| `GIGACHAT_SSL_VERIFY` | `true`, `false`, or a path to the Sber / MinDigit CA bundle. |
+| `GIGACHAT_SSL_VERIFY` | Default `app/certs/russian-trusted-root-ca.pem` (bundled Минцифры root). `true` adds that root to the default trust store. `false` disables verification. |
 | `CORS_ORIGINS` | Comma-separated browser origins. |
 | `JWT_SECRET`, `JWT_ALGORITHM`, `JWT_TTL_SECONDS` | Teacher auth. Defaults exist so the process boots; replace the secret outside local dev. |
 
@@ -124,7 +124,7 @@ Token fetch is `POST` to `GIGACHAT_AUTH_URL` with `Authorization: Basic <key>`, 
 
 Chat is `POST {GIGACHAT_BASE_URL}/chat/completions` with `temperature` taken from the request. `request.model` is either a GigaChat model id or a `ModelRole` value (`fast` / `strong`), resolved through `Settings.model_name`. An omitted model uses `ModelRole.STRONG`. When `json_schema` is set it is sent as `response_format.type=json_schema`.
 
-Retries cover HTTP 429, HTTP 5xx, timeouts, and network errors: up to `GIGACHAT_MAX_RETRIES` extra attempts (default 3), delay `uniform(0, min(cap, base * 2^attempt))`. A `Retry-After` value (delta-seconds or HTTP-date) is the delay instead. Exhausted calls raise `LLMRateLimitError` (with `retry_after_seconds` when the header was present), `LLMTimeoutError`, or `LLMNetworkError`. Other 4xx responses raise `LLMError` and are not retried. SSL verification follows `GIGACHAT_SSL_VERIFY`. Credentials and tokens are not written into errors.
+Retries cover HTTP 429, HTTP 5xx, timeouts, and network errors: up to `GIGACHAT_MAX_RETRIES` extra attempts (default 3), delay `uniform(0, min(cap, base * 2^attempt))`. A `Retry-After` value (delta-seconds or HTTP-date) is the delay instead. Exhausted calls raise `LLMRateLimitError` (with `retry_after_seconds` when the header was present), `LLMTimeoutError`, or `LLMNetworkError`. Other 4xx responses raise `LLMError` and are not retried. TLS verification uses the bundled Russian Trusted Root CA at `app/certs/russian-trusted-root-ca.pem` (SHA-256 `D2:6D:2D:02:31:B7:C3:9F:92:CC:73:85:12:BA:54:10:35:19:E4:40:5D:68:B5:BD:70:3E:97:88:CA:8E:CF:31`, source `https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt`). The backend image also installs that file into the system CA store. Credentials and tokens are not written into errors.
 
 `app.llm.structured.complete_structured` is the call the four grading agents share. It takes the provider, a `ModelRole`, a system prompt, user content, and a Pydantic model. The system prompt starts with `INJECTION_SAFETY_PREAMBLE` and includes the model's JSON Schema. The helper extracts JSON from code fences or surrounding text, validates it, and on failure retries with that validation error (`retries`, default 1 extra attempt). Temperature defaults to 0.1 and stays in 0.0–0.2. When the retries are exhausted it returns `StructuredResult` with `value=None`, `needs_manual_review=True`, and `error` set to the last failure. It does not return a partial score. Pass the raw submission as `student_text`; the helper wraps it with `wrap_student_submission`.
 

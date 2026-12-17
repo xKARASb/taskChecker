@@ -13,12 +13,15 @@ from __future__ import annotations
 
 import asyncio
 import random
+import ssl
 import time
 import uuid
 from collections.abc import Awaitable, Callable
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 from typing import Any
 
+import certifi
 import httpx
 
 from app.config import Settings, get_settings
@@ -39,20 +42,59 @@ _DEFAULT_TOKEN_TTL_SECONDS = 30 * 60
 # Unix timestamps above this are milliseconds (GigaChat has used both units).
 _MILLISECOND_THRESHOLD = 10_000_000_000
 
+# Shipped copy of the Russian Trusted Root CA (НУЦ Минцифры), from gu-st.ru.
+BUNDLED_CA_BUNDLE = (
+    Path(__file__).resolve().parents[1] / "certs" / "russian-trusted-root-ca.pem"
+)
+# Default ``GIGACHAT_SSL_VERIFY`` value. Resolved from the cwd, the backend
+# directory, or this package so it works in Docker and a local checkout.
+DEFAULT_CA_BUNDLE = "app/certs/russian-trusted-root-ca.pem"
 
-def _ssl_verify(value: bool | str) -> bool | str:
-    """``True`` / ``False`` or a CA bundle path for httpx ``verify``."""
+
+def _ssl_verify(value: bool | str) -> bool | str | ssl.SSLContext:
+    """httpx ``verify`` value.
+
+    ``false`` disables verification. ``true`` keeps the default trust store and
+    adds the bundled Минцифры root. A path uses that CA file (the default is
+    the bundled root). Relative paths are resolved against the working directory,
+    the backend directory, and this package.
+    """
     if isinstance(value, bool):
-        return value
+        return _trust_store_with_bundled_root() if value else False
     text = value.strip()
     lowered = text.lower()
     if lowered in {"1", "true", "yes", "on"}:
-        return True
+        return _trust_store_with_bundled_root()
     if lowered in {"0", "false", "no", "off"}:
         return False
-    if not text:
-        return True
-    return text
+    if not text or lowered == "bundled":
+        return str(BUNDLED_CA_BUNDLE)
+    return str(_resolve_ca_path(text))
+
+
+def _trust_store_with_bundled_root() -> ssl.SSLContext:
+    context = ssl.create_default_context(cafile=certifi.where())
+    if BUNDLED_CA_BUNDLE.is_file():
+        context.load_verify_locations(cafile=str(BUNDLED_CA_BUNDLE))
+    return context
+
+
+def _resolve_ca_path(text: str) -> Path:
+    path = Path(text)
+    if path.is_file():
+        return path.resolve()
+    backend_root = Path(__file__).resolve().parents[2]
+    candidates = [
+        Path.cwd() / path,
+        backend_root / path,
+        backend_root.parent / path,
+    ]
+    if path.name == BUNDLED_CA_BUNDLE.name:
+        candidates.append(BUNDLED_CA_BUNDLE)
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate.resolve()
+    return path
 
 
 def parse_retry_after(value: str | None, *, now: float) -> float | None:
@@ -124,7 +166,7 @@ class GigaChatProvider(LLMProvider):
         self._token_expires_at: float = 0.0
 
     @property
-    def ssl_verify(self) -> bool | str:
+    def ssl_verify(self) -> bool | str | ssl.SSLContext:
         return self._verify
 
     def model_for_role(self, role: ModelRole) -> str:

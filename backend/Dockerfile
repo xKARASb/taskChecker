@@ -10,6 +10,14 @@ COPY app ./app
 COPY alembic ./alembic
 COPY alembic.ini ./
 
+# httpx trusts certifi, not the system store. The image still installs the
+# Минцифры root for other clients, and the app loads app/certs by default.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && cp app/certs/russian-trusted-root-ca.pem /usr/local/share/ca-certificates/russian-trusted-root-ca.crt \
+    && update-ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN pip install --no-cache-dir .
 
 EXPOSE 8000
