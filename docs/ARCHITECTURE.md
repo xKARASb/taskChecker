@@ -1,0 +1,173 @@
+# taskChecker architecture
+
+Teachers register, write an economics task (statement, reference solution, max score, optional guidelines), and share a link. A student opens the link, types a name, and submits a solution. Grading is four stages, not one prompt. This document is the contract for those stages. Implementations that are still stubs raise `NotImplementedError`.
+
+## Layout
+
+```
+backend/app/
+  main.py                 create_app(), CORS, mounts api_router
+  config.py               Settings from the environment
+  api/router.py           include feature routers here, one line each
+  api/health.py           GET /health
+  db/models.py            Teacher, Task, Rubric, Submission, GradingResult
+  db/session.py           sync engine, get_db()
+  llm/base.py             LLMProvider, request/response, errors
+  llm/mock.py             MockLLMProvider
+  grading/contracts.py    Pydantic documents for every stage
+  grading/hashing.py      normalized_submission_hash (implemented)
+  grading/safety.py       student-text wrapping and quote check (implemented)
+  grading/rubric_builder.py
+  grading/normalizer.py
+  grading/deterministic.py
+  grading/logic_grader.py
+  grading/arbiter.py
+  grading/pipeline.py
+backend/alembic/          migration 74e9423d53e7_initial
+frontend/                 Vite + React + TypeScript shell (no pages yet)
+```
+
+Business HTTP routes use their own prefixes (`/api/auth`, `/api/tasks`, `/api/submissions`). Register them in `app/api/router.py`. Leave `GET /health` at the root. It does not touch the database.
+
+The ORM `Rubric` row and the Pydantic `Rubric` document share a name. At call sites:
+
+```python
+from app.db.models import Rubric as RubricRow
+from app.grading.contracts import Rubric
+```
+
+Grading modules do not import SQLAlchemy. The HTTP layer maps a `Task` row to `TaskGradingInput` and adapts `GradingCache`.
+
+## Configuration
+
+`app.config.Settings` (pydantic-settings). `get_settings()` is cached; tests call `get_settings.cache_clear()`.
+
+| Env | Role |
+| --- | --- |
+| `DATABASE_URL` | SQLAlchemy URL. Postgres in Compose (`postgresql+psycopg://...`), SQLite in tests. |
+| `GIGACHAT_CREDENTIALS` | Authorization key. Empty in CI. Never log it. |
+| `GIGACHAT_MODEL_FAST` | Normalization. `Settings.model_name(ModelRole.FAST)`. |
+| `GIGACHAT_MODEL_STRONG` | Rubric builder, logic grader, arbiter. `ModelRole.STRONG`. |
+| `CORS_ORIGINS` | Comma-separated browser origins. |
+| `JWT_SECRET`, `JWT_ALGORITHM`, `JWT_TTL_SECONDS` | Teacher auth. Defaults exist so the process boots; replace the secret outside local dev. |
+
+Model routing stays in config. Stages receive the resolved model id string; they do not read the environment themselves.
+
+## Database
+
+Sync SQLAlchemy 2. UUIDs are primary keys. JSON columns are JSON on SQLite and JSONB on Postgres. Enum values are stored as their lowercase strings (`practice`, not `PRACTICE`) via `native_enum=False`.
+
+**Teacher** (`teachers`): `email` unique, `password_hash`, `name`. Students are not rows.
+
+**Task** (`tasks`): `teacher_id`, `title`, `text` (the problem), `reference_solution`, `max_score`, `guidelines` nullable, `version` (starts at 1), `share_token` unique (generate with `secrets.token_urlsafe(32)`), `grading_mode` (`practice` \| `exam`), `tolerance_abs` and `tolerance_rel` (default `0.01`, null means that bound is off), `ecf_policy` (`full_score` \| `zero`, default `full_score`), `score_decimals` (default 2).
+
+Bump `version` when the statement, reference, max score, guidelines, grading mode, tolerances, ECF policy, or `score_decimals` change. Title and share token do not bump it. A new version needs a new rubric row. Old submissions keep the version they were graded against.
+
+**Rubric** (`rubrics`): `task_id`, `task_version`, `body` (the Pydantic `Rubric` JSON). Unique on `(task_id, task_version)`. Written when the task is saved, not per submission.
+
+**GradingResult** (`grading_results`): cache key `(task_id, task_version, normalized_hash)` unique. `report` is the `FinalReport` JSON, plus `final_score` and `needs_manual_review`.
+
+**Submission** (`submissions`): `student_name`, `text` (untrusted, the quote source of truth), `status` (`pending`, `grading`, `graded`, `needs_manual_review`, `failed`), `normalized_hash` nullable, `grading_result_id` nullable, `ON DELETE SET NULL`.
+
+Deleting a task cascades to rubrics, submissions, and grading results.
+
+## LLM boundary
+
+```text
+LLMProvider.complete(request: LLMRequest) -> LLMResponse
+```
+
+`LLMRequest`: `messages` (`system` \| `user` \| `assistant`), optional `model`, `temperature` (grading stays in 0.0–0.2), optional `json_schema` hint. `LLMResponse.content` is a string. Callers validate it with the Pydantic models. Transport failures raise `LLMRateLimitError` (optional `retry_after_seconds`), `LLMTimeoutError`, or `LLMNetworkError`.
+
+`MockLLMProvider(script=[...], default="{}")` replays scripted strings and records `calls`. CI uses it. The GigaChat adapter (OAuth, backoff on 429 and timeouts) implements `LLMProvider` later and does not change this signature.
+
+A later helper next to `app/llm` should: validate JSON against the stage model, retry once with the validation error in the next user message, then stop and surface `needs_manual_review` instead of a partial score. That helper is not in this tree yet.
+
+## Grading contracts
+
+All models use `extra="forbid"`. Checkpoint ids are unique. `depends_on` may name only earlier checkpoints in the list.
+
+**Checkpoint** fields: `id`, `title`, `type` (`numeric` \| `formula` \| `economic_logic` \| `hybrid`), `max_score`, `depends_on`, `expected_values` (`quantity`, `value`, `unit`), `expected_formula`, `rubric_criteria`, `common_mistakes`, optional `tolerance_abs` / `tolerance_rel` overrides, and for hybrid both `deterministic_max_score` and `logic_max_score` (they must sum to `max_score`). Numeric and formula checkpoints have no logic points. Economic-logic checkpoints have no deterministic points. Use `deterministic_points(checkpoint)` and `logic_points(checkpoint)`.
+
+**Rubric**: `checkpoints`, `entities` (notation the normalizer looks for), `max_score`. The checkpoint scores sum to `max_score`.
+
+**NormalizedSubmission**: `numbers` (`raw_text`, `value`, `unit`, `normalized_value`, `normalized_unit`, optional `checkpoint_id`, `quantity`), `formulas` (`expression`, `notation`), `claims` (`claim`, exact `quote`), optional `content_hash`.
+
+**DeterministicResult**: `checkpoints[]` of `CheckpointDeterministicResult` (`checkpoint_id`, `status`, `score`, `max_score`, `cascade_from`, `method_correct`, `numeric_correct`, `formula_correct`, `detail`). `status` is `correct` \| `incorrect` \| `partial` \| `methodologically_correct` \| `skipped` \| `needs_manual_review`. One row per rubric checkpoint, same order. `max_score` here is `deterministic_points`.
+
+**LogicGrade**: `points[]` of `LogicPointGrade` (`checkpoint_id`, `score`, `max_score`, `quote`, `justification`, `status`) and `needs_manual_review`. A positive score requires a non-blank quote. Only economic-logic and hybrid checkpoints appear. `max_score` is `logic_points`.
+
+**FinalReport**: `breakdown[]` of `CriterionBreakdown` (`checkpoint_id`, `title`, `score`, `max_score`, `status`, `cascade`), `final_score`, `max_score`, `feedback[]` of `FeedbackItem` (`checkpoint_id`, `what_is_right`, `error_kind`, `where`, `review_topic`), `needs_manual_review`, `spoiler_included`. `error_kind` is `none` \| `method` \| `formula` \| `arithmetic` \| `economic_conclusion`. This JSON is `GradingResult.report`.
+
+**TaskGradingInput**: the ORM-free pipeline input (`task_id`, `version`, `text`, `reference_solution`, `max_score`, `guidelines`, `grading_mode`, tolerances, `ecf_policy`, `score_decimals`, `rubric`).
+
+Example rubric body:
+
+```json
+{
+  "max_score": 5,
+  "entities": ["TC", "MC", "Q"],
+  "checkpoints": [
+    {
+      "id": "tc",
+      "title": "Общие издержки",
+      "type": "numeric",
+      "max_score": 2,
+      "depends_on": [],
+      "expected_values": [{"quantity": "TC", "value": 150, "unit": "руб."}],
+      "common_mistakes": ["забыли постоянные издержки"]
+    },
+    {
+      "id": "mc",
+      "title": "Предельные издержки",
+      "type": "hybrid",
+      "max_score": 3,
+      "deterministic_max_score": 2,
+      "logic_max_score": 1,
+      "depends_on": ["tc"],
+      "expected_values": [{"quantity": "MC", "value": 10, "unit": "руб."}],
+      "expected_formula": "MC = dTC/dQ",
+      "rubric_criteria": ["верно объясняет, что MC — производная TC"]
+    }
+  ]
+}
+```
+
+## Stage behavior
+
+**1. `build_rubric`** (`rubric_builder.py`). Offline, on task create/update. Strong model. Sees the task text, reference, max score, guidelines. Does not see student work. Returns a `Rubric`. Persist it. Do not call it from the per-submission path.
+
+**2. `normalize_submission`** (`normalizer.py`). Fast model, once per submission. Wrap the student text with `wrap_student_submission` (`<student_submission>` ... `</student_submission>`). System prompts treat the inside as data, not instructions. Send rubric entities and checkpoint ids, not the reference solution. Unit conversion happens here (`0.25` vs `25%`, `тыс. руб.` vs `руб.`) into the canonical unit. Quotes are exact substrings. The deterministic layer must not parse units again.
+
+**3A. `grade_deterministic`** (`deterministic.py`). Pure Python. No model.
+
+- Tolerance: checkpoint override if set, else the task value. A null bound is not applied. If both absolute and relative bounds apply, the number passes when it sits inside either (the wider one). If neither applies, require an exact match.
+- Compare `normalized_value` to `expected_values`. Formulas use sympy equivalence after notation is aligned, not string equality.
+- Walk checkpoints in rubric order. If a dependency is numerically wrong but this step's method is right on the student's own intermediate value, set `method_correct=True`, `numeric_correct=False`, `status=methodologically_correct`, and `cascade_from` to those ids. `ecf_policy=full_score` awards `deterministic_points`. `ecf_policy=zero` awards 0.
+- Economic-logic rows get score 0 and `status=skipped`.
+
+**3B. `grade_logic`** (`logic_grader.py`). Strong model. Only economic-logic and hybrid checkpoints. Score only with a quote that `quote_in_submission` finds in the raw submission (case-sensitive, no fuzzy match) plus a short justification. Otherwise score 0. Do not send the full reference. If validation still fails after the shared retry, return `needs_manual_review=True` and no positive scores.
+
+**4. `arbitrate`** (`arbiter.py`). Strong model. Merge 3A and 3B. One breakdown row per checkpoint; `cascade` follows `cascade_from`. `final_score` is the sum, rounded half up to `score_decimals`, and not above `max_score`. Feedback names what is right, the error kind, where it is, and the topic to review. `practice` never includes the reference solution or the expected final answers (`spoiler_included=False`). `exam` may, and then `spoiler_included=True`. Preserve `needs_manual_review` from 3B.
+
+**`run_pipeline`** (`pipeline.py`). No database imports.
+
+1. `ValueError` if `task.rubric` is missing.
+2. Normalize with the fast model.
+3. `normalized_submission_hash`. Object keys are sorted, list order is kept, `content_hash` is excluded. The hash is SHA-256 hex (64 chars).
+4. `cache.get(task_id, task_version, hash)`. A hit returns that `FinalReport`.
+5. Otherwise 3A, 3B, 4, then `cache.put`. A duplicate key keeps the row already stored.
+6. `cache is None` grades and does not persist.
+
+`GradingCache.get` / `GradingCache.put` are synchronous. The adapter (add it as `app/db/grading_cache.py` when implementing the pipeline) opens a session only for that call, not across `await`s. Do not send the student name to a model.
+
+Student text is untrusted on every stage that still needs it. Temperature for grading calls stays in 0.0–0.2.
+
+## What not to change lightly
+
+- Contract field names and enum string values. Stored JSON and the cache hash depend on them.
+- `LLMProvider.complete` and `GradingCache`.
+- The cache key `(task_id, task_version, normalized_hash)`.
+- The split "normalizer converts units, deterministic compares numbers".
+
+Add columns or endpoints beside these. Replace a stub in place; do not invent a second pipeline entry point.
