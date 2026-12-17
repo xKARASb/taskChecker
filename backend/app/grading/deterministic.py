@@ -16,8 +16,21 @@ canonical, so a finished normalizer is not converted twice.
 
 Formula compare is sympy equivalence of the student expression and
 ``expected_formula`` or any ``alternative_formulas`` entry, after economics
-notation is aligned, not a raw string match. Parsing builds sympy nodes
-directly and never calls ``eval``.
+notation is aligned, not a raw string match. Two equations match when they
+define the same relation: rearranged, solved for a variable, cleared of a
+denominator, or scaled by a nonzero constant (``w = 9 - h/5`` and
+``5*w + h = 45``, or a closed form and the same form multiplied through).
+Indexed names ``q_1`` and ``q₁`` are the same symbol as ``q1``. A formula
+written on another checkpoint still counts when it is that relation. Parsing
+builds sympy nodes directly and never calls ``eval``.
+
+Signed changes: a positive magnitude matches the opposite signed target when
+the normalized number states the direction. An explicit field
+(``direction``, ``change_direction``, ``sign``, ``delta_sign``,
+``verbal_direction``) wins when a parallel normalizer provides one; otherwise
+the sign is read from ``raw_text`` and from claims on the same step
+(«уменьшится» / «сократится на 40» against ``-40``). With no direction, the
+number is compared as stored.
 
 ``numeric_formula_policy=award_value`` (the default): when every expected
 value of a checkpoint is reached, that checkpoint keeps its full deterministic
@@ -55,6 +68,7 @@ from sympy import (
     Symbol,
     cancel,
     exp,
+    fraction,
     log,
     simplify,
     solve,
@@ -75,11 +89,34 @@ from app.grading.contracts import (
     NumericFormulaPolicy,
     Rubric,
     StepStatus,
+    TextualClaim,
     deterministic_points,
 )
 
 _EXACT_ABS = 1e-9
 _MAX_FORMULA_LEN = 500
+_SUBSCRIPTS = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
+_DIRECTION_ATTRS = (
+    "direction",
+    "change_direction",
+    "sign",
+    "delta_sign",
+    "verbal_direction",
+)
+_DECREASE_RE = re.compile(
+    r"(?<![\w])(?:"
+    r"уменьш|сократ|сниз|сниж|упад|упал|паден|пониж|спад|"
+    r"decrease|declin|fell|falling|drop|reduc"
+    r")\w*(?![\w])",
+    re.IGNORECASE,
+)
+_INCREASE_RE = re.compile(
+    r"(?<![\w])(?:"
+    r"увелич|вырас|возраст|повыс|прирост|increase|rose|risen|grew|growing"
+    r")\w*(?![\w])",
+    re.IGNORECASE,
+)
+_NEGATION_RE = re.compile(r"(?:не|not)\s+$", re.IGNORECASE)
 _KNOWN_BASE = frozenset(
     {
         "Q",
@@ -227,6 +264,8 @@ class _Unit:
 class _ParsedFormula:
     expr: Expr
     is_equation: bool
+    lhs: Expr | None = None
+    rhs: Expr | None = None
 
 
 class _FormulaError(ValueError):
@@ -272,7 +311,7 @@ def grade_deterministic(
 def quantity_key(name: str) -> str:
     """Canonical economics symbol for a quantity or formula identifier."""
 
-    compact = re.sub(r"\s+", "", name.strip())
+    compact = re.sub(r"\s+", "", name.strip()).translate(_SUBSCRIPTS)
     if compact == "":
         return compact
     folded = compact.casefold().replace("_", "")
@@ -285,7 +324,16 @@ def quantity_key(name: str) -> str:
         rest = quantity_key(compact[1:])
         if rest in _KNOWN_BASE:
             return "d" + rest
-    return compact
+    return _collapse_index(compact)
+
+
+def _collapse_index(name: str) -> str:
+    """``q_1`` and ``q1`` name the same indexed variable. ``Q_d`` does not collapse."""
+
+    match = re.fullmatch(r"([A-Za-z]+)_+(\d+)", name)
+    if match is None:
+        return name
+    return match.group(1) + match.group(2)
 
 
 def _skipped(checkpoint: Checkpoint) -> CheckpointDeterministicResult:
@@ -315,6 +363,7 @@ def _grade_checkpoint(
         checkpoint,
         normalized.numbers,
         normalized.formulas,
+        normalized.claims,
         student_values,
         abs_tol,
         rel_tol,
@@ -372,6 +421,13 @@ def _grade_checkpoint(
         )
 
     if ecf:
+        _propagate_signed_carry(
+            checkpoint,
+            measurements,
+            student_values=student_values,
+            abs_tol=abs_tol,
+            rel_tol=rel_tol,
+        )
         score = points if ecf_policy is ECFPolicy.FULL_SCORE else 0.0
         return CheckpointDeterministicResult(
             checkpoint_id=checkpoint.id,
@@ -416,6 +472,8 @@ class _Measurement:
     student: float | None
     matches_reference: bool
     matches_prediction: bool
+    literal: float | None = None
+    direction: int | None = None
 
 
 def _missing(quantity: str) -> _Measurement:
@@ -426,6 +484,7 @@ def _measurements(
     checkpoint: Checkpoint,
     numbers: list[ExtractedNumber],
     formulas: list[ExtractedFormula],
+    claims: list[TextualClaim],
     student_values: dict[str, float],
     abs_tol: float | None,
     rel_tol: float | None,
@@ -436,10 +495,13 @@ def _measurements(
     for expected in checkpoint.expected_values:
         number = _find_number(checkpoint, expected, numbers)
         student: float | None
+        direction: int | None = None
         if number is None:
             student = None
         else:
             student = _in_expected_unit(number, expected)
+            if student is not None:
+                direction = _stated_direction(number, claims, checkpoint.id)
         if student is None and numeric_formula_policy is NumericFormulaPolicy.AWARD_VALUE:
             student = _value_from_formulas(
                 checkpoint,
@@ -449,16 +511,26 @@ def _measurements(
                 abs_tol,
                 rel_tol,
             )
+            direction = None
         if student is None:
             found.append(_missing(expected.quantity))
             continue
-        known[quantity_key(expected.quantity)] = student
+        stored = student
+        if (
+            direction is not None
+            and not _within(student, expected.value, abs_tol, rel_tol)
+            and _within(direction * abs(student), expected.value, abs_tol, rel_tol)
+        ):
+            stored = direction * abs(student)
+        known[quantity_key(expected.quantity)] = stored
         found.append(
             _Measurement(
                 expected.quantity,
-                student,
-                matches_reference=_within(student, expected.value, abs_tol, rel_tol),
+                stored,
+                matches_reference=_aligns(student, direction, expected.value, abs_tol, rel_tol),
                 matches_prediction=False,
+                literal=student,
+                direction=direction,
             )
         )
     return found
@@ -483,7 +555,13 @@ def _value_from_formulas(
     tagged = [item for item in formulas if item.checkpoint_id == checkpoint.id]
     pool = tagged or [item for item in formulas if item.checkpoint_id is None]
     reached: list[float] = []
+    for item in formulas:
+        chained = _chain_assignments(item.expression)
+        if chained is not None and key in chained:
+            reached.append(chained[key])
     for item in pool:
+        if _chain_assignments(item.expression) is not None:
+            continue
         try:
             parsed = _parse_formula(item.expression)
         except _FormulaError:
@@ -540,14 +618,159 @@ def _predictions_match(
             return False
         key = quantity_key(item.quantity)
         options = predicted.get(key, [])
-        matches_prediction = any(
-            _within(item.student, guess, abs_tol, rel_tol) for guess in options
+        literal = item.literal if item.literal is not None else item.student
+        matches_prediction = literal is not None and any(
+            _aligns(literal, item.direction, guess, abs_tol, rel_tol) for guess in options
         )
         if not item.matches_reference and not matches_prediction:
             return False
         if matches_prediction and not item.matches_reference:
             saw_carried = True
     return saw_carried
+
+
+def _propagate_signed_carry(
+    checkpoint: Checkpoint,
+    measurements: list[_Measurement],
+    *,
+    student_values: dict[str, float],
+    abs_tol: float | None,
+    rel_tol: float | None,
+) -> None:
+    """Store a worded magnitude as its signed value when that is what carried forward."""
+
+    targets = [quantity_key(item.quantity) for item in measurements]
+    for formula in _accepted_formulas(checkpoint):
+        predicted = _predictions(formula, student_values, targets)
+        for item in measurements:
+            if item.literal is None or item.direction is None:
+                continue
+            signed = item.direction * abs(item.literal)
+            options = predicted.get(quantity_key(item.quantity), [])
+            literal_ok = any(_within(item.literal, guess, abs_tol, rel_tol) for guess in options)
+            signed_ok = any(_within(signed, guess, abs_tol, rel_tol) for guess in options)
+            if signed_ok and not literal_ok:
+                student_values[quantity_key(item.quantity)] = signed
+
+
+def _aligns(
+    literal: float,
+    direction: int | None,
+    target: float,
+    abs_tol: float | None,
+    rel_tol: float | None,
+) -> bool:
+    """True when ``literal`` matches ``target``, or its stated direction does."""
+
+    if _within(literal, target, abs_tol, rel_tol):
+        return True
+    if direction is None or not _finite(literal):
+        return False
+    return _within(direction * abs(literal), target, abs_tol, rel_tol)
+
+
+def _stated_direction(
+    number: ExtractedNumber,
+    claims: list[TextualClaim],
+    checkpoint_id: str,
+) -> int | None:
+    """Direction of a signed change, or None when the number should be read as stored."""
+
+    field = _direction_from_field(number)
+    if field is not None:
+        return field
+    from_raw = _direction_in_text(number.raw_text)
+    if from_raw is not None:
+        return from_raw
+    snippets: list[str] = []
+    raw = number.raw_text.strip()
+    for claim in claims:
+        same_step = claim.checkpoint_id is not None and claim.checkpoint_id in {
+            number.checkpoint_id,
+            checkpoint_id,
+        }
+        mentions = bool(raw) and len(raw) >= 2 and (raw in claim.quote or raw in claim.claim)
+        if same_step or (number.checkpoint_id is None and mentions):
+            snippets.append(claim.claim)
+            snippets.append(claim.quote)
+    if not snippets:
+        return None
+    return _direction_in_text("\n".join(snippets))
+
+
+def _direction_from_field(number: ExtractedNumber) -> int | None:
+    values: list[object] = []
+    extra = getattr(number, "model_extra", None)
+    if isinstance(extra, dict):
+        for name in _DIRECTION_ATTRS:
+            if name in extra:
+                values.append(extra[name])
+    fields = getattr(type(number), "model_fields", {})
+    for name in _DIRECTION_ATTRS:
+        if name in fields:
+            values.append(getattr(number, name, None))
+        elif name not in fields and hasattr(number, name):
+            values.append(getattr(number, name))
+    for value in values:
+        if value is None:
+            continue
+        parsed = _direction_token(value)
+        if parsed is not None:
+            return parsed
+    return None
+
+
+def _direction_token(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        if value < 0:
+            return -1
+        if value > 0:
+            return 1
+        return None
+    text = _fold_ru(str(value).strip())
+    if text in {
+        "-1",
+        "neg",
+        "negative",
+        "decrease",
+        "down",
+        "fall",
+        "reduction",
+        "minus",
+        "уменьшение",
+        "сокращение",
+    }:
+        return -1
+    if text in {"1", "+1", "pos", "positive", "increase", "up", "rise", "рост", "увеличение"}:
+        return 1
+    return _direction_in_text(text)
+
+
+def _direction_in_text(text: str) -> int | None:
+    folded = _fold_ru(text)
+    decrease = _unnegated(_DECREASE_RE, folded)
+    increase = _unnegated(_INCREASE_RE, folded)
+    if decrease and increase:
+        return None
+    if decrease:
+        return -1
+    if increase:
+        return 1
+    return None
+
+
+def _unnegated(pattern: re.Pattern[str], text: str) -> bool:
+    for match in pattern.finditer(text):
+        if _NEGATION_RE.search(text[: match.start()]):
+            continue
+        return True
+    return False
+
+
+def _fold_ru(text: str) -> str:
+    return text.casefold().replace("ё", "е")
 
 
 def _numeric_correct(measurements: list[_Measurement]) -> bool | None:
@@ -714,19 +937,36 @@ def _formula_matches(
     tagged = [item for item in formulas if item.checkpoint_id == checkpoint.id]
     pool = tagged or [item for item in formulas if item.checkpoint_id is None]
     considered = False
+    seen = {id(item) for item in pool}
     for item in pool:
-        try:
-            parsed = _parse_formula(item.expression)
-        except _FormulaError:
-            if tagged:
-                considered = True
-            continue
-        names = {str(sym) for sym in parsed.expr.free_symbols}
-        if not tagged and not (names & expected_names or names & quantity_names):
+        outcome = _consider_formula(
+            item,
+            expected_parsed,
+            expected_names,
+            quantity_names,
+            require_overlap=not bool(tagged),
+        )
+        if outcome is None:
             continue
         considered = True
-        if any(_equivalent(parsed, expected) for expected in expected_parsed):
+        if outcome:
             return True, True
+    # A step with no formula of its own can still match a relation the student
+    # wrote under a different checkpoint id. A formula that was graded here and
+    # differed stays different.
+    if not considered:
+        for item in formulas:
+            if id(item) in seen:
+                continue
+            outcome = _consider_formula(
+                item,
+                expected_parsed,
+                expected_names,
+                quantity_names,
+                require_overlap=False,
+            )
+            if outcome:
+                return True, True
     if checkpoint.type is CheckpointType.NUMERIC and not tagged:
         return None, False
     if considered or checkpoint.type is not CheckpointType.NUMERIC:
@@ -844,20 +1084,96 @@ def _real_float(value: object) -> float | None:
     return float(number.real)
 
 
-def _equivalent(student: _ParsedFormula, expected: _ParsedFormula) -> bool:
-    if _is_zero(student.expr - expected.expr):
-        return True
-    if not (student.is_equation and expected.is_equation):
-        return False
-    if _is_zero(student.expr) and _is_zero(expected.expr):
-        return True
-    if _is_zero(student.expr) or _is_zero(expected.expr):
-        return False
+def _consider_formula(
+    item: ExtractedFormula,
+    expected_parsed: list[_ParsedFormula],
+    expected_names: set[str],
+    quantity_names: set[str],
+    *,
+    require_overlap: bool,
+) -> bool | None:
+    """True when equivalent, False when this expression was graded and differs, None to skip."""
+
     try:
-        ratio = simplify(cancel(student.expr / expected.expr))
+        parsed = _parse_formula(item.expression)
+    except _FormulaError:
+        relations = _chain_relations(item.expression)
+        if relations and any(
+            _equivalent(relation, expected)
+            for relation in relations
+            for expected in expected_parsed
+        ):
+            return True
+        return False
+    names = {str(sym) for sym in parsed.expr.free_symbols}
+    if require_overlap and not (names & expected_names or names & quantity_names):
+        return None
+    if any(_equivalent(parsed, expected) for expected in expected_parsed):
+        return True
+    return False
+
+
+def _equivalent(student: _ParsedFormula, expected: _ParsedFormula) -> bool:
+    if student.is_equation and expected.is_equation:
+        return _same_equation(student.expr, expected.expr)
+    if student.is_equation or expected.is_equation:
+        equation = student if student.is_equation else expected
+        bare = expected.expr if student.is_equation else student.expr
+        return _bare_is_closed_form(equation, bare)
+    return _is_zero(student.expr - expected.expr)
+
+
+def _same_equation(left: Expr, right: Expr) -> bool:
+    if _is_zero(left - right):
+        return True
+    cleared_left = _cleared_numerator(left)
+    cleared_right = _cleared_numerator(right)
+    if _is_zero(cleared_left) and _is_zero(cleared_right):
+        return True
+    if _is_zero(cleared_left) or _is_zero(cleared_right):
+        return False
+    return _is_nonzero_constant_ratio(cleared_left, cleared_right)
+
+
+def _bare_is_closed_form(equation: _ParsedFormula, bare: Expr) -> bool:
+    """A solved equation matches the expression on its non-symbol side."""
+
+    if equation.lhs is None or equation.rhs is None or not bare.free_symbols:
+        return False
+    for solved, other in ((equation.lhs, equation.rhs), (equation.rhs, equation.lhs)):
+        if not isinstance(solved, Symbol) or isinstance(other, Symbol):
+            continue
+        if solved in bare.free_symbols:
+            continue
+        if _is_zero(bare - other):
+            return True
+    return False
+
+
+def _cleared_numerator(expr: Expr) -> Expr:
+    try:
+        numerator, _denominator = fraction(together(expr))
+        return cancel(numerator)
+    except Exception:
+        return expr
+
+
+def _is_nonzero_constant_ratio(left: Expr, right: Expr) -> bool:
+    try:
+        numerator, denominator = fraction(cancel(together(left / right)))
     except Exception:
         return False
-    return bool(ratio.is_number and ratio.is_finite and ratio != 0)
+    if numerator.free_symbols or denominator.free_symbols:
+        return False
+    try:
+        value = numerator / denominator
+    except Exception:
+        return False
+    return bool(
+        getattr(value, "is_number", False)
+        and getattr(value, "is_finite", False)
+        and value != 0
+    )
 
 
 def _is_zero(expr: Expr) -> bool:
@@ -874,14 +1190,108 @@ def _is_zero(expr: Expr) -> bool:
 
 
 def _parse_formula(text: str) -> _ParsedFormula:
-    expression, is_equation = _prepare_formula(text)
-    return _ParsedFormula(expr=_Parser(expression).parse(), is_equation=is_equation)
+    expression, is_equation, lhs_text, rhs_text = _prepare_formula(text)
+    return _ParsedFormula(
+        expr=_Parser(expression).parse(),
+        is_equation=is_equation,
+        lhs=_Parser(lhs_text).parse() if lhs_text is not None else None,
+        rhs=_Parser(rhs_text).parse() if rhs_text is not None else None,
+    )
 
 
-def _prepare_formula(text: str) -> tuple[str, bool]:
+def _chain_assignments(text: str) -> dict[str, float] | None:
+    """Values implied by ``a = b = 4`` or ``q = (a-c)/((n+1)*b) = 8``.
+
+    Every part equals the same constant. Symbols and one-symbol expressions
+    are solved for that constant. A single equation is left to the parser.
+    """
+
+    if text.count("=") < 2:
+        return None
+    parts = _split_top_level(text, "=")
+    if len(parts) < 3 or any(part == "" for part in parts):
+        return None
+    try:
+        parsed = [_parse_formula(part) for part in parts]
+    except _FormulaError:
+        return None
+    if any(item.is_equation for item in parsed):
+        return None
+    constants: list[float] = []
+    for item in parsed:
+        if item.expr.free_symbols:
+            continue
+        number = _real_float(item.expr)
+        if number is None:
+            return None
+        constants.append(number)
+    if not constants or any(abs(number - constants[0]) > 1e-8 for number in constants[1:]):
+        return None
+    value = constants[0]
+    assigned: dict[str, float] = {}
+    for item in parsed:
+        if not item.expr.free_symbols:
+            continue
+        if isinstance(item.expr, Symbol):
+            assigned[str(item.expr)] = value
+            continue
+        if len(item.expr.free_symbols) != 1:
+            continue
+        sym = next(iter(item.expr.free_symbols))
+        try:
+            solved = [
+                number
+                for number in (
+                    _real_float(candidate)
+                    for candidate in _as_list(solve(item.expr - value, sym))
+                )
+                if number is not None
+            ]
+        except Exception:
+            continue
+        if len(solved) == 1:
+            assigned[str(sym)] = solved[0]
+    return assigned or None
+
+
+def _chain_relations(text: str) -> list[_ParsedFormula]:
+    """Equations implied by a chain ``a = b = c``, or an empty list when it is not one."""
+
+    if text.count("=") < 2:
+        return []
+    parts = _split_top_level(text, "=")
+    if len(parts) < 3 or any(part == "" for part in parts):
+        return []
+    relations: list[_ParsedFormula] = []
+    for index, left in enumerate(parts):
+        for right in parts[index + 1 :]:
+            try:
+                relations.append(_parse_formula(f"({left})=({right})"))
+            except _FormulaError:
+                continue
+    return relations
+
+
+def _split_top_level(text: str, sep: str) -> list[str]:
+    parts: list[str] = []
+    depth = 0
+    start = 0
+    for index, char in enumerate(text):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(0, depth - 1)
+        elif char == sep and depth == 0:
+            parts.append(text[start:index].strip())
+            start = index + 1
+    parts.append(text[start:].strip())
+    return parts
+
+
+def _prepare_formula(text: str) -> tuple[str, bool, str | None, str | None]:
     if len(text) > _MAX_FORMULA_LEN:
         raise _FormulaError("formula is too long")
-    raw = text.strip()
+    raw = text.strip().translate(_SUBSCRIPTS)
     if raw == "":
         raise _FormulaError("empty formula")
     if any(char in raw for char in "\"'`@;[]{}\\"):
@@ -932,8 +1342,8 @@ def _prepare_formula(text: str) -> tuple[str, bool]:
         raise _FormulaError("too many equals signs")
     if "=" in rewritten:
         left, right = rewritten.split("=", 1)
-        return f"({left})-({right})", True
-    return rewritten, False
+        return f"({left})-({right})", True, left, right
+    return rewritten, False, None, None
 
 
 def _strip_calls(text: str) -> str:
