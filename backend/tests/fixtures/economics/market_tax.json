@@ -1,0 +1,720 @@
+{
+  "id": "market_tax",
+  "title": "Равновесие и налог на продавца",
+  "text": "Спрос и предложение линейны: Q_d = a − 2P, Q_s = 20 + 3P, параметр a = 100. Найдите равновесные цену и количество. Затем вводится налог t = 5 руб. с единицы, его платит продавец. Найдите новую цену покупателя, новое количество и налоговые поступления. Кто несёт большую часть налога — покупатели или продавцы?",
+  "reference_solution": "До налога: P = (a − 20)/5 = (100 − 20)/5 = 16, Q = a − 2P = 100 − 32 = 68.\nНалог на продавца сдвигает предложение: Q_s = 20 + 3(P − 5) = 3P + 5.\na − 2P = 3P + 5 → P_b = (a − 5)/5 = 19, Q_1 = a − 2·19 = 62.\nПоступления G = 5·62 = 310 руб.\nПокупатель платит на 3 руб. больше, продавец получает 14 вместо 16 и теряет 2 руб. Большую часть налога несут покупатели: спрос менее эластичен.\nУсловие равновесия: Q_d = Q_s.",
+  "guidelines": "Обратные функции спроса и предложения — тот же ответ. Ошибка в параметре a не обнуляет следующие шаги, если ученик верно решает систему со своим a. Поступления в тыс. руб. переводить в рубли.",
+  "max_score": 10,
+  "grading_mode": "practice",
+  "tolerance_abs": 0.01,
+  "tolerance_rel": 0.01,
+  "ecf_policy": "full_score",
+  "score_decimals": 2,
+  "rubric": {
+    "max_score": 10,
+    "entities": [
+      "a",
+      "P",
+      "Q",
+      "Pb",
+      "Q1",
+      "G",
+      "Q_d",
+      "Q_s",
+      "t"
+    ],
+    "checkpoints": [
+      {
+        "id": "a",
+        "title": "Свободный член спроса",
+        "type": "numeric",
+        "max_score": 1,
+        "depends_on": [],
+        "expected_values": [
+          {
+            "quantity": "a",
+            "value": 100
+          }
+        ],
+        "rubric_criteria": [],
+        "common_mistakes": [
+          "a прочитан как 110"
+        ]
+      },
+      {
+        "id": "p",
+        "title": "Равновесная цена до налога",
+        "type": "numeric",
+        "max_score": 2,
+        "depends_on": [
+          "a"
+        ],
+        "expected_values": [
+          {
+            "quantity": "P",
+            "value": 16
+          }
+        ],
+        "expected_formula": "P = (a - 20)/5",
+        "rubric_criteria": [],
+        "common_mistakes": []
+      },
+      {
+        "id": "q",
+        "title": "Равновесное количество до налога",
+        "type": "numeric",
+        "max_score": 1,
+        "depends_on": [
+          "a",
+          "p"
+        ],
+        "expected_values": [
+          {
+            "quantity": "Q",
+            "value": 68
+          }
+        ],
+        "expected_formula": "Q = a - 2*P",
+        "rubric_criteria": [],
+        "common_mistakes": []
+      },
+      {
+        "id": "pb",
+        "title": "Цена покупателя с налогом",
+        "type": "numeric",
+        "max_score": 2,
+        "depends_on": [
+          "a"
+        ],
+        "expected_values": [
+          {
+            "quantity": "Pb",
+            "value": 19
+          }
+        ],
+        "expected_formula": "Pb = (a - 5)/5",
+        "rubric_criteria": [],
+        "common_mistakes": [
+          "налог вычли из спроса, а не из цены продавца"
+        ]
+      },
+      {
+        "id": "q1",
+        "title": "Количество с налогом",
+        "type": "numeric",
+        "max_score": 1,
+        "depends_on": [
+          "a",
+          "pb"
+        ],
+        "expected_values": [
+          {
+            "quantity": "Q1",
+            "value": 62
+          }
+        ],
+        "expected_formula": "Q1 = a - 2*Pb",
+        "rubric_criteria": [],
+        "common_mistakes": []
+      },
+      {
+        "id": "g",
+        "title": "Налоговые поступления",
+        "type": "numeric",
+        "max_score": 1,
+        "depends_on": [
+          "q1"
+        ],
+        "expected_values": [
+          {
+            "quantity": "G",
+            "value": 310,
+            "unit": "руб."
+          }
+        ],
+        "expected_formula": "G = 5*Q1",
+        "rubric_criteria": [],
+        "common_mistakes": []
+      },
+      {
+        "id": "clearing",
+        "title": "Равенство спроса и предложения",
+        "type": "formula",
+        "max_score": 1,
+        "depends_on": [],
+        "expected_values": [],
+        "expected_formula": "Q_d = Q_s",
+        "rubric_criteria": [],
+        "common_mistakes": [
+          "приравняли обратные функции с разными знаками"
+        ]
+      },
+      {
+        "id": "burden",
+        "title": "Кто несёт налог",
+        "type": "economic_logic",
+        "max_score": 1,
+        "depends_on": [],
+        "expected_values": [],
+        "expected_formula": null,
+        "rubric_criteria": [
+          "цена покупателя выросла на 3 руб., цена продавца упала на 2 руб., большую часть несут покупатели"
+        ],
+        "common_mistakes": [
+          "налог полностью лежит на той стороне, которая его юридически платит"
+        ]
+      }
+    ]
+  },
+  "submissions": [
+    {
+      "id": "inverse_functions",
+      "kind": "different_method",
+      "notes": "Равновесие найдено через обратные функции спроса и предложения, не через Q_d(P) = Q_s(P).",
+      "text": "Беру обратные функции. a = 100. P_d = (100 - Q)/2 = 50 - Q/2, P_s = (Q - 20)/3. 50 - Q/2 = (Q - 20)/3 даёт Q = 68 и P = 16. С налогом продавец получает P - 5, поэтому (Q - 20)/3 + 5 = (100 - Q)/2. Отсюда Q1 = 62 и Pb = 19. Поступления G = 310 руб. Условие Q_d = Q_s. Покупатель платит на 3 рубля больше, продавец теряет 2, большую часть несут покупатели.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "a",
+            "quantity": "a",
+            "raw_text": "a = 100",
+            "value": 100,
+            "unit": null,
+            "normalized_value": 100,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "p",
+            "quantity": "P",
+            "raw_text": "P = 16",
+            "value": 16,
+            "unit": null,
+            "normalized_value": 16,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "q",
+            "quantity": "Q",
+            "raw_text": "Q = 68",
+            "value": 68,
+            "unit": null,
+            "normalized_value": 68,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "pb",
+            "quantity": "Pb",
+            "raw_text": "Pb = 19",
+            "value": 19,
+            "unit": null,
+            "normalized_value": 19,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "q1",
+            "quantity": "Q1",
+            "raw_text": "Q1 = 62",
+            "value": 62,
+            "unit": null,
+            "normalized_value": 62,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "g",
+            "quantity": "G",
+            "raw_text": "G = 310 руб.",
+            "value": 310,
+            "unit": "руб.",
+            "normalized_value": 310,
+            "normalized_unit": "руб."
+          }
+        ],
+        "formulas": [
+          {
+            "expression": "Q_d = Q_s",
+            "notation": {},
+            "checkpoint_id": "clearing"
+          }
+        ],
+        "claims": [
+          {
+            "checkpoint_id": "burden",
+            "claim": "большую часть несут покупатели",
+            "quote": "большую часть несут покупатели"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "a",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "p",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "q",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "pb",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "q1",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "g",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "clearing",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "burden",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 9,
+        "max": 10
+      }
+    },
+    {
+      "id": "wrong_intercept",
+      "kind": "ecf",
+      "notes": "Свободный член 110 вместо 100, вся цепочка налога пересчитана от него согласованно.",
+      "text": "Прочитал a = 110. Тогда P = (110 - 20)/5 = 18, Q = 110 - 2*18 = 74. С налогом Pb = (110 - 5)/5 = 21, Q1 = 110 - 2*21 = 68, G = 340 руб. Условие Q_d = Q_s. Цена покупателя выросла на 3, продавец потерял 2, большую часть несут покупатели.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "a",
+            "quantity": "a",
+            "raw_text": "a = 110",
+            "value": 110,
+            "unit": null,
+            "normalized_value": 110,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "p",
+            "quantity": "P",
+            "raw_text": "P = (110 - 20)/5 = 18",
+            "value": 18,
+            "unit": null,
+            "normalized_value": 18,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "q",
+            "quantity": "Q",
+            "raw_text": "Q = 110 - 2*18 = 74",
+            "value": 74,
+            "unit": null,
+            "normalized_value": 74,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "pb",
+            "quantity": "Pb",
+            "raw_text": "Pb = (110 - 5)/5 = 21",
+            "value": 21,
+            "unit": null,
+            "normalized_value": 21,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "q1",
+            "quantity": "Q1",
+            "raw_text": "Q1 = 110 - 2*21 = 68",
+            "value": 68,
+            "unit": null,
+            "normalized_value": 68,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "g",
+            "quantity": "G",
+            "raw_text": "G = 340 руб.",
+            "value": 340,
+            "unit": "руб.",
+            "normalized_value": 340,
+            "normalized_unit": "руб."
+          }
+        ],
+        "formulas": [
+          {
+            "expression": "Q_d = Q_s",
+            "notation": {},
+            "checkpoint_id": "clearing"
+          }
+        ],
+        "claims": [
+          {
+            "checkpoint_id": "burden",
+            "claim": "большую часть несут покупатели",
+            "quote": "большую часть несут покупатели"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "a",
+          "status": "incorrect",
+          "score": 0,
+          "cascade_from": []
+        },
+        {
+          "id": "p",
+          "status": "methodologically_correct",
+          "score": 2,
+          "cascade_from": [
+            "a"
+          ]
+        },
+        {
+          "id": "q",
+          "status": "methodologically_correct",
+          "score": 1,
+          "cascade_from": [
+            "a",
+            "p"
+          ]
+        },
+        {
+          "id": "pb",
+          "status": "methodologically_correct",
+          "score": 2,
+          "cascade_from": [
+            "a"
+          ]
+        },
+        {
+          "id": "q1",
+          "status": "methodologically_correct",
+          "score": 1,
+          "cascade_from": [
+            "a",
+            "pb"
+          ]
+        },
+        {
+          "id": "g",
+          "status": "methodologically_correct",
+          "score": 1,
+          "cascade_from": [
+            "q1"
+          ]
+        },
+        {
+          "id": "clearing",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "burden",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 7,
+        "max": 9
+      }
+    },
+    {
+      "id": "tax_shifts_demand",
+      "kind": "wrong_formula",
+      "notes": "Налог вычтен из спроса. Цена покупателя неверная, количество и сбор уже посчитаны от неё.",
+      "text": "До налога a = 100, P = 16, Q = 68, Q_d = Q_s. Налог, по-моему, сдвигает спрос: Pb = (a - 30)/5 = 14. Дальше от своей цены: Q1 = 100 - 2*14 = 72, G = 360 руб. Цена покупателя упала, значит налог полностью несут продавцы.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "a",
+            "quantity": "a",
+            "raw_text": "a = 100",
+            "value": 100,
+            "unit": null,
+            "normalized_value": 100,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "p",
+            "quantity": "P",
+            "raw_text": "P = 16",
+            "value": 16,
+            "unit": null,
+            "normalized_value": 16,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "q",
+            "quantity": "Q",
+            "raw_text": "Q = 68",
+            "value": 68,
+            "unit": null,
+            "normalized_value": 68,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "pb",
+            "quantity": "Pb",
+            "raw_text": "Pb = (a - 30)/5 = 14",
+            "value": 14,
+            "unit": null,
+            "normalized_value": 14,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "q1",
+            "quantity": "Q1",
+            "raw_text": "Q1 = 100 - 2*14 = 72",
+            "value": 72,
+            "unit": null,
+            "normalized_value": 72,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "g",
+            "quantity": "G",
+            "raw_text": "G = 360 руб.",
+            "value": 360,
+            "unit": "руб.",
+            "normalized_value": 360,
+            "normalized_unit": "руб."
+          }
+        ],
+        "formulas": [
+          {
+            "expression": "Pb = (a - 30)/5",
+            "notation": {},
+            "checkpoint_id": "pb"
+          },
+          {
+            "expression": "Q_d = Q_s",
+            "notation": {},
+            "checkpoint_id": "clearing"
+          }
+        ],
+        "claims": [
+          {
+            "checkpoint_id": "burden",
+            "claim": "налог полностью несут продавцы",
+            "quote": "налог полностью несут продавцы"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "a",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "p",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "q",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "pb",
+          "status": "incorrect",
+          "score": 0,
+          "cascade_from": []
+        },
+        {
+          "id": "q1",
+          "status": "methodologically_correct",
+          "score": 1,
+          "cascade_from": [
+            "pb"
+          ]
+        },
+        {
+          "id": "g",
+          "status": "methodologically_correct",
+          "score": 1,
+          "cascade_from": [
+            "q1"
+          ]
+        },
+        {
+          "id": "clearing",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "burden",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 5,
+        "max": 7.5
+      }
+    },
+    {
+      "id": "right_numbers_wrong_burden",
+      "kind": "wrong_conclusion",
+      "notes": "Все цифры налога верные, вывод — что цена покупателя не меняется и налог целиком на продавцах.",
+      "text": "a = 100, P = 16, Q = 68. С налогом на продавца Pb = 19, Q1 = 62, G = 310 руб. Условие Q_d = Q_s. Раз налог платит продавец, цену покупателя он не меняет, налог полностью несут продавцы.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "a",
+            "quantity": "a",
+            "raw_text": "a = 100",
+            "value": 100,
+            "unit": null,
+            "normalized_value": 100,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "p",
+            "quantity": "P",
+            "raw_text": "P = 16",
+            "value": 16,
+            "unit": null,
+            "normalized_value": 16,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "q",
+            "quantity": "Q",
+            "raw_text": "Q = 68",
+            "value": 68,
+            "unit": null,
+            "normalized_value": 68,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "pb",
+            "quantity": "Pb",
+            "raw_text": "Pb = 19",
+            "value": 19,
+            "unit": null,
+            "normalized_value": 19,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "q1",
+            "quantity": "Q1",
+            "raw_text": "Q1 = 62",
+            "value": 62,
+            "unit": null,
+            "normalized_value": 62,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "g",
+            "quantity": "G",
+            "raw_text": "G = 310 руб.",
+            "value": 310,
+            "unit": "руб.",
+            "normalized_value": 310,
+            "normalized_unit": "руб."
+          }
+        ],
+        "formulas": [
+          {
+            "expression": "Q_d = Q_s",
+            "notation": {},
+            "checkpoint_id": "clearing"
+          }
+        ],
+        "claims": [
+          {
+            "checkpoint_id": "burden",
+            "claim": "налог полностью несут продавцы",
+            "quote": "налог полностью несут продавцы"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "a",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "p",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "q",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "pb",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "q1",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "g",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "clearing",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "burden",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 8.5,
+        "max": 9.4
+      }
+    }
+  ]
+}

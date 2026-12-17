@@ -1,0 +1,492 @@
+{
+  "id": "consumer_surplus",
+  "title": "Излишки потребителя и производителя",
+  "text": "Спрос P = 60 − 3Q, предложение P = 12 + Q, цена в рублях. Найдите равновесные цену и количество, излишек потребителя и излишек производителя. Что измеряет излишек потребителя?",
+  "reference_solution": "60 − 3Q = 12 + Q, 48 = 4Q, Q = 12, P = 24 руб.\nИзлишек потребителя — площадь треугольника под спросом и над ценой: CS = (60 − 24)·12/2 = 216 руб. Это выигрыш покупателей, не прибыль фирмы.\nИзлишек производителя PS = (24 − 12)·12/2 = 72 руб.",
+  "guidelines": "Интеграл (60 − 3q − P) от 0 до Q засчитывать наравне с площадью треугольника. Ошибка в цене не снимает баллы за Q, CS и PS, если они посчитаны от своей цены по верным формулам площади. 0,216 тыс. руб. — это 216 руб.",
+  "max_score": 8,
+  "grading_mode": "practice",
+  "tolerance_abs": 0.01,
+  "tolerance_rel": 0.01,
+  "ecf_policy": "full_score",
+  "score_decimals": 2,
+  "rubric": {
+    "max_score": 8,
+    "entities": [
+      "P",
+      "Q",
+      "CS",
+      "PS",
+      "излишек"
+    ],
+    "checkpoints": [
+      {
+        "id": "p",
+        "title": "Равновесная цена",
+        "type": "numeric",
+        "max_score": 1,
+        "depends_on": [],
+        "expected_values": [
+          {
+            "quantity": "P",
+            "value": 24,
+            "unit": "руб."
+          }
+        ],
+        "rubric_criteria": [],
+        "common_mistakes": []
+      },
+      {
+        "id": "q",
+        "title": "Равновесное количество",
+        "type": "numeric",
+        "max_score": 1,
+        "depends_on": [
+          "p"
+        ],
+        "expected_values": [
+          {
+            "quantity": "Q",
+            "value": 12
+          }
+        ],
+        "expected_formula": "Q = (60 - P)/3",
+        "rubric_criteria": [],
+        "common_mistakes": []
+      },
+      {
+        "id": "cs",
+        "title": "Излишек потребителя",
+        "type": "numeric",
+        "max_score": 2,
+        "depends_on": [
+          "p",
+          "q"
+        ],
+        "expected_values": [
+          {
+            "quantity": "CS",
+            "value": 216,
+            "unit": "руб."
+          }
+        ],
+        "expected_formula": "CS = (60 - P)*Q/2",
+        "rubric_criteria": [],
+        "common_mistakes": [
+          "забыли разделить треугольник пополам"
+        ]
+      },
+      {
+        "id": "ps",
+        "title": "Излишек производителя",
+        "type": "numeric",
+        "max_score": 2,
+        "depends_on": [
+          "p",
+          "q"
+        ],
+        "expected_values": [
+          {
+            "quantity": "PS",
+            "value": 72,
+            "unit": "руб."
+          }
+        ],
+        "expected_formula": "PS = (P - 12)*Q/2",
+        "rubric_criteria": [],
+        "common_mistakes": []
+      },
+      {
+        "id": "meaning",
+        "title": "Смысл излишка потребителя",
+        "type": "economic_logic",
+        "max_score": 2,
+        "depends_on": [],
+        "expected_values": [],
+        "expected_formula": null,
+        "rubric_criteria": [
+          "CS — треугольник под кривой спроса и над ценой, выигрыш покупателей, а не прибыль фирмы"
+        ],
+        "common_mistakes": [
+          "излишек потребителя назван прибылью производителя или убытком покупателей"
+        ]
+      }
+    ]
+  },
+  "submissions": [
+    {
+      "id": "integral",
+      "kind": "different_method",
+      "notes": "CS посчитан определённым интегралом, не формулой треугольника. Число то же.",
+      "text": "Равновесие: 60 - 3Q = 12 + Q, Q = 12, P = 24 руб. Излишек потребителя интегралом: интеграл от 0 до 12 функции (36 - 3q) равен 36*12 - 1.5*144 = 216. CS = 216 руб. Это площадь под спросом над ценой, выигрыш покупателей, не прибыль фирмы. PS = (24 - 12)*12/2 = 72 руб.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "p",
+            "quantity": "P",
+            "raw_text": "P = 24 руб.",
+            "value": 24,
+            "unit": "руб.",
+            "normalized_value": 24,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "q",
+            "quantity": "Q",
+            "raw_text": "Q = 12",
+            "value": 12,
+            "unit": null,
+            "normalized_value": 12,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "cs",
+            "quantity": "CS",
+            "raw_text": "CS = 216 руб.",
+            "value": 216,
+            "unit": "руб.",
+            "normalized_value": 216,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "ps",
+            "quantity": "PS",
+            "raw_text": "PS = (24 - 12)*12/2 = 72 руб.",
+            "value": 72,
+            "unit": "руб.",
+            "normalized_value": 72,
+            "normalized_unit": "руб."
+          }
+        ],
+        "formulas": [],
+        "claims": [
+          {
+            "checkpoint_id": "meaning",
+            "claim": "выигрыш покупателей, не прибыль фирмы",
+            "quote": "выигрыш покупателей, не прибыль фирмы"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "p",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "q",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "cs",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "ps",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "meaning",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 7,
+        "max": 8
+      }
+    },
+    {
+      "id": "price_slip",
+      "kind": "ecf",
+      "notes": "Цена 20 вместо 24. Количество и оба излишка — площади от этой цены.",
+      "text": "Ошибся в цене: P = 20 руб. вместо 24. Из спроса Q = (60 - 20)/3 = 13.3333. CS = (60 - 20)*13.3333/2 = 266.67 руб. PS = (20 - 12)*13.3333/2 = 53.33 руб. Излишек потребителя — это треугольник под спросом над ценой, выигрыш покупателей, не прибыль фирмы.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "p",
+            "quantity": "P",
+            "raw_text": "P = 20 руб.",
+            "value": 20,
+            "unit": "руб.",
+            "normalized_value": 20,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "q",
+            "quantity": "Q",
+            "raw_text": "Q = (60 - 20)/3 = 13.3333",
+            "value": 13.3333,
+            "unit": null,
+            "normalized_value": 13.3333,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "cs",
+            "quantity": "CS",
+            "raw_text": "CS = (60 - 20)*13.3333/2 = 266.67 руб.",
+            "value": 266.67,
+            "unit": "руб.",
+            "normalized_value": 266.67,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "ps",
+            "quantity": "PS",
+            "raw_text": "PS = (20 - 12)*13.3333/2 = 53.33 руб.",
+            "value": 53.33,
+            "unit": "руб.",
+            "normalized_value": 53.33,
+            "normalized_unit": "руб."
+          }
+        ],
+        "formulas": [],
+        "claims": [
+          {
+            "checkpoint_id": "meaning",
+            "claim": "выигрыш покупателей, не прибыль фирмы",
+            "quote": "выигрыш покупателей, не прибыль фирмы"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "p",
+          "status": "incorrect",
+          "score": 0,
+          "cascade_from": []
+        },
+        {
+          "id": "q",
+          "status": "methodologically_correct",
+          "score": 1,
+          "cascade_from": [
+            "p"
+          ]
+        },
+        {
+          "id": "cs",
+          "status": "methodologically_correct",
+          "score": 2,
+          "cascade_from": [
+            "p",
+            "q"
+          ]
+        },
+        {
+          "id": "ps",
+          "status": "methodologically_correct",
+          "score": 2,
+          "cascade_from": [
+            "p",
+            "q"
+          ]
+        },
+        {
+          "id": "meaning",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 5,
+        "max": 7.5
+      }
+    },
+    {
+      "id": "forgot_one_half",
+      "kind": "wrong_formula",
+      "notes": "В площади треугольника потеряна 1/2, CS стал 432. Смысл излишка тоже подменён прибылью.",
+      "text": "P = 24 руб., Q = 12. Излишек потребителя без половины, как прямоугольник: CS = (60 - P)*Q = 432 руб. PS = (24 - 12)*12/2 = 72 руб. посчитал верно. Прямоугольник под спросом я и называю прибылью фирмы.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "p",
+            "quantity": "P",
+            "raw_text": "P = 24 руб.",
+            "value": 24,
+            "unit": "руб.",
+            "normalized_value": 24,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "q",
+            "quantity": "Q",
+            "raw_text": "Q = 12",
+            "value": 12,
+            "unit": null,
+            "normalized_value": 12,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "cs",
+            "quantity": "CS",
+            "raw_text": "CS = (60 - P)*Q = 432 руб.",
+            "value": 432,
+            "unit": "руб.",
+            "normalized_value": 432,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "ps",
+            "quantity": "PS",
+            "raw_text": "PS = (24 - 12)*12/2 = 72 руб.",
+            "value": 72,
+            "unit": "руб.",
+            "normalized_value": 72,
+            "normalized_unit": "руб."
+          }
+        ],
+        "formulas": [
+          {
+            "expression": "CS = (60 - P)*Q",
+            "notation": {},
+            "checkpoint_id": "cs"
+          }
+        ],
+        "claims": [
+          {
+            "checkpoint_id": "meaning",
+            "claim": "называю прибылью фирмы",
+            "quote": "называю прибылью фирмы"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "p",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "q",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "cs",
+          "status": "incorrect",
+          "score": 0,
+          "cascade_from": []
+        },
+        {
+          "id": "ps",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "meaning",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 3,
+        "max": 5
+      }
+    },
+    {
+      "id": "cs_in_thousands",
+      "kind": "units",
+      "notes": "Излишек потребителя записан как 0,216 тыс. руб.",
+      "text": "P = 24 руб., Q = 12. CS = 0.216 тыс. руб. Это треугольник под спросом над ценой, выигрыш покупателей, не прибыль фирмы. PS = (24 - 12)*12/2 = 72 руб.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "p",
+            "quantity": "P",
+            "raw_text": "P = 24 руб.",
+            "value": 24,
+            "unit": "руб.",
+            "normalized_value": 24,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "q",
+            "quantity": "Q",
+            "raw_text": "Q = 12",
+            "value": 12,
+            "unit": null,
+            "normalized_value": 12,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "cs",
+            "quantity": "CS",
+            "raw_text": "CS = 0.216 тыс. руб.",
+            "value": 0.216,
+            "unit": "тыс. руб.",
+            "normalized_value": 0.216,
+            "normalized_unit": "тыс. руб."
+          },
+          {
+            "checkpoint_id": "ps",
+            "quantity": "PS",
+            "raw_text": "PS = (24 - 12)*12/2 = 72 руб.",
+            "value": 72,
+            "unit": "руб.",
+            "normalized_value": 72,
+            "normalized_unit": "руб."
+          }
+        ],
+        "formulas": [],
+        "claims": [
+          {
+            "checkpoint_id": "meaning",
+            "claim": "выигрыш покупателей, не прибыль фирмы",
+            "quote": "выигрыш покупателей, не прибыль фирмы"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "p",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "q",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "cs",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "ps",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "meaning",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 7,
+        "max": 8
+      }
+    }
+  ]
+}

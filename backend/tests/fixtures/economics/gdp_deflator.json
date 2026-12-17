@@ -1,0 +1,492 @@
+{
+  "id": "gdp_deflator",
+  "title": "Дефлятор ВВП и инфляция",
+  "text": "Номинальный ВВП в 2023 году (базовый год) равен 800 млрд руб. В 2024 году номинальный ВВП равен 920 млрд руб., а реальный ВВП в ценах 2023 года — 800 млрд руб. Найдите дефлятор ВВП 2024 года (2023 = 100) и инфляцию за год. Вырос ли реальный ВВП?",
+  "reference_solution": "Дефлятор = номинальный / реальный · 100 = 920/800 · 100 = 115.\nИнфляция = (115 − 100)/100 = 0,15, то есть 15%.\nРеальный ВВП остался 800 млрд руб., он не вырос. Весь прирост номинального ВВП — это рост цен, а не объёма.",
+  "guidelines": "Инфляция = номинальный/реальный − 1 засчитывается, если дефлятор и вывод про реальный ВВП согласованы. 15% и 0,15 — одна величина. Ошибка в номинальном ВВП не обнуляет верно посчитанные дефлятор и инфляцию от своей цифры.",
+  "max_score": 8,
+  "grading_mode": "practice",
+  "tolerance_abs": 0.01,
+  "tolerance_rel": 0.01,
+  "ecf_policy": "full_score",
+  "score_decimals": 2,
+  "rubric": {
+    "max_score": 8,
+    "entities": [
+      "NGDP",
+      "RGDP",
+      "Defl",
+      "Inf",
+      "дефлятор",
+      "инфляция"
+    ],
+    "checkpoints": [
+      {
+        "id": "ngdp",
+        "title": "Номинальный ВВП 2024",
+        "type": "numeric",
+        "max_score": 1,
+        "depends_on": [],
+        "expected_values": [
+          {
+            "quantity": "NGDP",
+            "value": 920,
+            "unit": "млрд руб."
+          }
+        ],
+        "rubric_criteria": [],
+        "common_mistakes": [
+          "взяли 900 вместо 920"
+        ]
+      },
+      {
+        "id": "defl",
+        "title": "Дефлятор 2024",
+        "type": "numeric",
+        "max_score": 2,
+        "depends_on": [
+          "ngdp"
+        ],
+        "expected_values": [
+          {
+            "quantity": "Defl",
+            "value": 115
+          }
+        ],
+        "expected_formula": "Defl = NGDP/800*100",
+        "rubric_criteria": [],
+        "common_mistakes": []
+      },
+      {
+        "id": "inf",
+        "title": "Инфляция",
+        "type": "numeric",
+        "max_score": 2,
+        "depends_on": [
+          "defl"
+        ],
+        "expected_values": [
+          {
+            "quantity": "Inf",
+            "value": 0.15,
+            "unit": "доля"
+          }
+        ],
+        "expected_formula": "Inf = (Defl - 100)/100",
+        "rubric_criteria": [],
+        "common_mistakes": [
+          "инфляцией назван сам дефлятор 1,15 или 115"
+        ]
+      },
+      {
+        "id": "def_def",
+        "title": "Определение дефлятора",
+        "type": "formula",
+        "max_score": 1,
+        "depends_on": [],
+        "expected_values": [],
+        "expected_formula": "Defl = NGDP/RGDP*100",
+        "rubric_criteria": [],
+        "common_mistakes": [
+          "дефлятор = реальный/номинальный"
+        ]
+      },
+      {
+        "id": "real",
+        "title": "Реальный ВВП не вырос",
+        "type": "economic_logic",
+        "max_score": 2,
+        "depends_on": [],
+        "expected_values": [],
+        "expected_formula": null,
+        "rubric_criteria": [
+          "реальный ВВП не изменился, дефлятор 115 означает рост цен на 15%, а не рост реального выпуска"
+        ],
+        "common_mistakes": [
+          "дефлятор выше 100 истолкован как рост реального ВВП"
+        ]
+      }
+    ]
+  },
+  "submissions": [
+    {
+      "id": "ratio_minus_one",
+      "kind": "different_method",
+      "notes": "Сначала инфляция как NGDP/RGDP − 1, дефлятор получен из неё. Числа те же.",
+      "text": "Сначала темп, потом индекс. NGDP = 920 млрд руб., RGDP = 800. Инфляция Inf = 920/800 - 1 = 0.15. Дефлятор Defl = (1 + 0.15)*100 = 115. Формула Defl = NGDP/RGDP*100. Реальный ВВП не вырос: оба года 800, выросли только цены.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "ngdp",
+            "quantity": "NGDP",
+            "raw_text": "NGDP = 920 млрд руб.",
+            "value": 920,
+            "unit": "млрд руб.",
+            "normalized_value": 920,
+            "normalized_unit": "млрд руб."
+          },
+          {
+            "checkpoint_id": "defl",
+            "quantity": "RGDP",
+            "raw_text": "RGDP = 800",
+            "value": 800,
+            "unit": null,
+            "normalized_value": 800,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "defl",
+            "quantity": "Defl",
+            "raw_text": "Defl = (1 + 0.15)*100 = 115",
+            "value": 115,
+            "unit": null,
+            "normalized_value": 115,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "inf",
+            "quantity": "Inf",
+            "raw_text": "Inf = 920/800 - 1 = 0.15",
+            "value": 0.15,
+            "unit": "доля",
+            "normalized_value": 0.15,
+            "normalized_unit": "доля"
+          }
+        ],
+        "formulas": [
+          {
+            "expression": "Defl = NGDP/RGDP*100",
+            "notation": {},
+            "checkpoint_id": "def_def"
+          }
+        ],
+        "claims": [
+          {
+            "checkpoint_id": "real",
+            "claim": "Реальный ВВП не вырос",
+            "quote": "Реальный ВВП не вырос"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "ngdp",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "defl",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "inf",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "def_def",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "real",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 7,
+        "max": 8
+      }
+    },
+    {
+      "id": "nominal_slip",
+      "kind": "ecf",
+      "notes": "Номинальный ВВП 900 вместо 920. Дефлятор 112,5 и инфляция 0,125 из этой цифры верны.",
+      "text": "Взял NGDP = 900 млрд руб. вместо 920. RGDP = 800. Defl = 900/800*100 = 112.5. Inf = (112.5 - 100)/100 = 0.125. Формула Defl = NGDP/RGDP*100. Реальный ВВП не вырос, цены выросли на 12.5%.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "ngdp",
+            "quantity": "NGDP",
+            "raw_text": "NGDP = 900 млрд руб.",
+            "value": 900,
+            "unit": "млрд руб.",
+            "normalized_value": 900,
+            "normalized_unit": "млрд руб."
+          },
+          {
+            "checkpoint_id": "defl",
+            "quantity": "RGDP",
+            "raw_text": "RGDP = 800",
+            "value": 800,
+            "unit": null,
+            "normalized_value": 800,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "defl",
+            "quantity": "Defl",
+            "raw_text": "Defl = 900/800*100 = 112.5",
+            "value": 112.5,
+            "unit": null,
+            "normalized_value": 112.5,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "inf",
+            "quantity": "Inf",
+            "raw_text": "Inf = (112.5 - 100)/100 = 0.125",
+            "value": 0.125,
+            "unit": "доля",
+            "normalized_value": 0.125,
+            "normalized_unit": "доля"
+          }
+        ],
+        "formulas": [
+          {
+            "expression": "Defl = NGDP/RGDP*100",
+            "notation": {},
+            "checkpoint_id": "def_def"
+          }
+        ],
+        "claims": [
+          {
+            "checkpoint_id": "real",
+            "claim": "Реальный ВВП не вырос",
+            "quote": "Реальный ВВП не вырос"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "ngdp",
+          "status": "incorrect",
+          "score": 0,
+          "cascade_from": []
+        },
+        {
+          "id": "defl",
+          "status": "methodologically_correct",
+          "score": 2,
+          "cascade_from": [
+            "ngdp"
+          ]
+        },
+        {
+          "id": "inf",
+          "status": "methodologically_correct",
+          "score": 2,
+          "cascade_from": [
+            "defl"
+          ]
+        },
+        {
+          "id": "def_def",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "real",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 5,
+        "max": 7.5
+      }
+    },
+    {
+      "id": "inflation_in_percent",
+      "kind": "units",
+      "notes": "Инфляция записана как 15% при канонической единице «доля» 0,15.",
+      "text": "NGDP = 920 млрд руб., RGDP = 800. Defl = NGDP/RGDP*100 = 115. Инфляция Inf = 15%. Реальный ВВП не вырос, это рост цен.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "ngdp",
+            "quantity": "NGDP",
+            "raw_text": "NGDP = 920 млрд руб.",
+            "value": 920,
+            "unit": "млрд руб.",
+            "normalized_value": 920,
+            "normalized_unit": "млрд руб."
+          },
+          {
+            "checkpoint_id": "defl",
+            "quantity": "RGDP",
+            "raw_text": "RGDP = 800",
+            "value": 800,
+            "unit": null,
+            "normalized_value": 800,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "defl",
+            "quantity": "Defl",
+            "raw_text": "Defl = NGDP/RGDP*100 = 115",
+            "value": 115,
+            "unit": null,
+            "normalized_value": 115,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "inf",
+            "quantity": "Inf",
+            "raw_text": "Inf = 15%",
+            "value": 15,
+            "unit": "%",
+            "normalized_value": 15,
+            "normalized_unit": "%"
+          }
+        ],
+        "formulas": [
+          {
+            "expression": "Defl = NGDP/RGDP*100",
+            "notation": {},
+            "checkpoint_id": "def_def"
+          }
+        ],
+        "claims": [
+          {
+            "checkpoint_id": "real",
+            "claim": "Реальный ВВП не вырос",
+            "quote": "Реальный ВВП не вырос"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "ngdp",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "defl",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "inf",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "def_def",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "real",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 7,
+        "max": 8
+      }
+    },
+    {
+      "id": "deflator_is_real_growth",
+      "kind": "wrong_conclusion",
+      "notes": "Дефлятор и инфляция посчитаны верно и тут же названы ростом реального ВВП.",
+      "text": "NGDP = 920 млрд руб. Defl = NGDP/RGDP*100 = 115. Inf = (115 - 100)/100 = 0.15. Дефлятор 115 означает, что реальный ВВП вырос на 15%.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "ngdp",
+            "quantity": "NGDP",
+            "raw_text": "NGDP = 920 млрд руб.",
+            "value": 920,
+            "unit": "млрд руб.",
+            "normalized_value": 920,
+            "normalized_unit": "млрд руб."
+          },
+          {
+            "checkpoint_id": "defl",
+            "quantity": "Defl",
+            "raw_text": "Defl = NGDP/RGDP*100 = 115",
+            "value": 115,
+            "unit": null,
+            "normalized_value": 115,
+            "normalized_unit": null
+          },
+          {
+            "checkpoint_id": "inf",
+            "quantity": "Inf",
+            "raw_text": "Inf = (115 - 100)/100 = 0.15",
+            "value": 0.15,
+            "unit": "доля",
+            "normalized_value": 0.15,
+            "normalized_unit": "доля"
+          }
+        ],
+        "formulas": [
+          {
+            "expression": "Defl = NGDP/RGDP*100",
+            "notation": {},
+            "checkpoint_id": "def_def"
+          }
+        ],
+        "claims": [
+          {
+            "checkpoint_id": "real",
+            "claim": "реальный ВВП вырос на 15%",
+            "quote": "реальный ВВП вырос на 15%"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "ngdp",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "defl",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "inf",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "def_def",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "real",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 5,
+        "max": 6.5
+      }
+    }
+  ]
+}

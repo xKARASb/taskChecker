@@ -1,0 +1,482 @@
+{
+  "id": "npv",
+  "title": "NPV проекта при ставке 10%",
+  "text": "Проект требует вложить 1000 руб. сейчас. В конце первого года он принесёт 600 руб., в конце второго — ещё 600 руб. Ставка дисконтирования 10% годовых. Найдите NPV. Проект стоит принять?",
+  "reference_solution": "r = 0,1.\nPV1 = 600/1,1 = 545,45 руб.\nPV2 = 600/1,1² = 600/1,21 = 495,87 руб.\nNPV = −1000 + 545,45 + 495,87 = 41,32 руб.\nNPV > 0, проект принимаем. Допуск на округление приведённых стоимостей — 0,5 руб.",
+  "guidelines": "Аннуитетный множитель двух равных платежей — тот же NPV. Арифметическая ошибка в PV1 не снимает балл за NPV = −1000 + PV1 + PV2 от своих приведённых сумм. Ставка 10% равна 0,1. Суммы в тыс. руб. переводить в рубли.",
+  "max_score": 8,
+  "grading_mode": "practice",
+  "tolerance_abs": 0.5,
+  "tolerance_rel": 0.001,
+  "ecf_policy": "full_score",
+  "score_decimals": 2,
+  "rubric": {
+    "max_score": 8,
+    "entities": [
+      "r",
+      "PV1",
+      "PV2",
+      "NPV",
+      "ставка"
+    ],
+    "checkpoints": [
+      {
+        "id": "r",
+        "title": "Ставка дисконтирования",
+        "type": "numeric",
+        "max_score": 1,
+        "depends_on": [],
+        "expected_values": [
+          {
+            "quantity": "r",
+            "value": 0.1,
+            "unit": "доля"
+          }
+        ],
+        "rubric_criteria": [],
+        "common_mistakes": [
+          "в формулу подставили 10 вместо 0,1"
+        ],
+        "tolerance_abs": 0.005,
+        "tolerance_rel": 0.001
+      },
+      {
+        "id": "pv1",
+        "title": "Приведённая стоимость первого года",
+        "type": "numeric",
+        "max_score": 2,
+        "depends_on": [
+          "r"
+        ],
+        "expected_values": [
+          {
+            "quantity": "PV1",
+            "value": 545.45,
+            "unit": "руб."
+          }
+        ],
+        "expected_formula": "PV1 = 600/(1+r)",
+        "rubric_criteria": [],
+        "common_mistakes": []
+      },
+      {
+        "id": "pv2",
+        "title": "Приведённая стоимость второго года",
+        "type": "numeric",
+        "max_score": 2,
+        "depends_on": [
+          "r"
+        ],
+        "expected_values": [
+          {
+            "quantity": "PV2",
+            "value": 495.87,
+            "unit": "руб."
+          }
+        ],
+        "expected_formula": "PV2 = 600/(1+r)**2",
+        "rubric_criteria": [],
+        "common_mistakes": []
+      },
+      {
+        "id": "npv",
+        "title": "Чистая приведённая стоимость",
+        "type": "numeric",
+        "max_score": 2,
+        "depends_on": [
+          "pv1",
+          "pv2"
+        ],
+        "expected_values": [
+          {
+            "quantity": "NPV",
+            "value": 41.32,
+            "unit": "руб."
+          }
+        ],
+        "expected_formula": "NPV = -1000 + PV1 + PV2",
+        "rubric_criteria": [],
+        "common_mistakes": []
+      },
+      {
+        "id": "accept",
+        "title": "Проект принимается",
+        "type": "economic_logic",
+        "max_score": 1,
+        "depends_on": [],
+        "expected_values": [],
+        "expected_formula": null,
+        "rubric_criteria": [
+          "NPV > 0, поэтому проект стоит принять"
+        ],
+        "common_mistakes": [
+          "положительный NPV назван причиной отклонить проект"
+        ]
+      }
+    ]
+  },
+  "submissions": [
+    {
+      "id": "annuity_factor",
+      "kind": "different_method",
+      "notes": "NPV через двухлетний аннуитетный множитель, а не двумя отдельными дробями в черновике.",
+      "text": "Платежи одинаковые, беру множитель аннуитета. r = 0.1. Фактор = 1/1.1 + 1/1.21 = 1.735537. Приток 600 * 1.735537 = 1041.32. Это PV1 = 545.45 руб. и PV2 = 495.87 руб. NPV = -1000 + 1041.32 = 41.32 руб. NPV положительный, проект стоит принять.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "r",
+            "quantity": "r",
+            "raw_text": "r = 0.1",
+            "value": 0.1,
+            "unit": "доля",
+            "normalized_value": 0.1,
+            "normalized_unit": "доля"
+          },
+          {
+            "checkpoint_id": "pv1",
+            "quantity": "PV1",
+            "raw_text": "PV1 = 545.45 руб.",
+            "value": 545.45,
+            "unit": "руб.",
+            "normalized_value": 545.45,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "pv2",
+            "quantity": "PV2",
+            "raw_text": "PV2 = 495.87 руб.",
+            "value": 495.87,
+            "unit": "руб.",
+            "normalized_value": 495.87,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "npv",
+            "quantity": "NPV",
+            "raw_text": "NPV = -1000 + 1041.32 = 41.32 руб.",
+            "value": 41.32,
+            "unit": "руб.",
+            "normalized_value": 41.32,
+            "normalized_unit": "руб."
+          }
+        ],
+        "formulas": [],
+        "claims": [
+          {
+            "checkpoint_id": "accept",
+            "claim": "проект стоит принять",
+            "quote": "проект стоит принять"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "r",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "pv1",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "pv2",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "npv",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "accept",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 7,
+        "max": 8
+      }
+    },
+    {
+      "id": "pv1_slip",
+      "kind": "ecf",
+      "notes": "600/1,1 записан как 540. NPV сложен из своих PV и остаётся положительным.",
+      "text": "r = 0.1. PV2 = 600/1.21 = 495.87 руб. посчитал верно, а PV1 = 600/1.1 округлил грубо: PV1 = 540 руб. NPV = -1000 + 540 + 495.87 = 35.87 руб. NPV всё ещё больше нуля, проект стоит принять.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "r",
+            "quantity": "r",
+            "raw_text": "r = 0.1",
+            "value": 0.1,
+            "unit": "доля",
+            "normalized_value": 0.1,
+            "normalized_unit": "доля"
+          },
+          {
+            "checkpoint_id": "pv1",
+            "quantity": "PV1",
+            "raw_text": "PV1 = 540 руб.",
+            "value": 540,
+            "unit": "руб.",
+            "normalized_value": 540,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "pv2",
+            "quantity": "PV2",
+            "raw_text": "PV2 = 600/1.21 = 495.87 руб.",
+            "value": 495.87,
+            "unit": "руб.",
+            "normalized_value": 495.87,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "npv",
+            "quantity": "NPV",
+            "raw_text": "NPV = -1000 + 540 + 495.87 = 35.87 руб.",
+            "value": 35.87,
+            "unit": "руб.",
+            "normalized_value": 35.87,
+            "normalized_unit": "руб."
+          }
+        ],
+        "formulas": [],
+        "claims": [
+          {
+            "checkpoint_id": "accept",
+            "claim": "проект стоит принять",
+            "quote": "проект стоит принять"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "r",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "pv1",
+          "status": "incorrect",
+          "score": 0,
+          "cascade_from": []
+        },
+        {
+          "id": "pv2",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "npv",
+          "status": "methodologically_correct",
+          "score": 2,
+          "cascade_from": [
+            "pv1"
+          ]
+        },
+        {
+          "id": "accept",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 5,
+        "max": 6.5
+      }
+    },
+    {
+      "id": "thousands_and_percent",
+      "kind": "units",
+      "notes": "Ставка как 10%, деньги как тыс. руб. Канон рубрики — доля и рубли.",
+      "text": "Ставка r = 10%. Вложение 1 тыс. руб., потоки по 0.6 тыс. руб. PV1 = 0.54545 тыс. руб., PV2 = 0.49587 тыс. руб., NPV = 0.04132 тыс. руб. NPV больше нуля, проект стоит принять.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "r",
+            "quantity": "r",
+            "raw_text": "r = 10%",
+            "value": 10,
+            "unit": "%",
+            "normalized_value": 10,
+            "normalized_unit": "%"
+          },
+          {
+            "checkpoint_id": "pv1",
+            "quantity": "PV1",
+            "raw_text": "PV1 = 0.54545 тыс. руб.",
+            "value": 0.54545,
+            "unit": "тыс. руб.",
+            "normalized_value": 0.54545,
+            "normalized_unit": "тыс. руб."
+          },
+          {
+            "checkpoint_id": "pv2",
+            "quantity": "PV2",
+            "raw_text": "PV2 = 0.49587 тыс. руб.",
+            "value": 0.49587,
+            "unit": "тыс. руб.",
+            "normalized_value": 0.49587,
+            "normalized_unit": "тыс. руб."
+          },
+          {
+            "checkpoint_id": "npv",
+            "quantity": "NPV",
+            "raw_text": "NPV = 0.04132 тыс. руб.",
+            "value": 0.04132,
+            "unit": "тыс. руб.",
+            "normalized_value": 0.04132,
+            "normalized_unit": "тыс. руб."
+          }
+        ],
+        "formulas": [],
+        "claims": [
+          {
+            "checkpoint_id": "accept",
+            "claim": "проект стоит принять",
+            "quote": "проект стоит принять"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "r",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "pv1",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "pv2",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "npv",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "accept",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 7,
+        "max": 8
+      }
+    },
+    {
+      "id": "positive_npv_reject",
+      "kind": "wrong_conclusion",
+      "notes": "NPV = 41,32 посчитан верно и назван причиной отклонить проект.",
+      "text": "r = 0.1, PV1 = 545.45 руб., PV2 = 495.87 руб., NPV = 41.32 руб. NPV положительный, поэтому проект убыточен и его надо отклонить.",
+      "normalized": {
+        "numbers": [
+          {
+            "checkpoint_id": "r",
+            "quantity": "r",
+            "raw_text": "r = 0.1",
+            "value": 0.1,
+            "unit": "доля",
+            "normalized_value": 0.1,
+            "normalized_unit": "доля"
+          },
+          {
+            "checkpoint_id": "pv1",
+            "quantity": "PV1",
+            "raw_text": "PV1 = 545.45 руб.",
+            "value": 545.45,
+            "unit": "руб.",
+            "normalized_value": 545.45,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "pv2",
+            "quantity": "PV2",
+            "raw_text": "PV2 = 495.87 руб.",
+            "value": 495.87,
+            "unit": "руб.",
+            "normalized_value": 495.87,
+            "normalized_unit": "руб."
+          },
+          {
+            "checkpoint_id": "npv",
+            "quantity": "NPV",
+            "raw_text": "NPV = 41.32 руб.",
+            "value": 41.32,
+            "unit": "руб.",
+            "normalized_value": 41.32,
+            "normalized_unit": "руб."
+          }
+        ],
+        "formulas": [],
+        "claims": [
+          {
+            "checkpoint_id": "accept",
+            "claim": "проект убыточен и его надо отклонить",
+            "quote": "проект убыточен и его надо отклонить"
+          }
+        ]
+      },
+      "deterministic_expect": [
+        {
+          "id": "r",
+          "status": "correct",
+          "score": 1,
+          "cascade_from": []
+        },
+        {
+          "id": "pv1",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "pv2",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "npv",
+          "status": "correct",
+          "score": 2,
+          "cascade_from": []
+        },
+        {
+          "id": "accept",
+          "status": "skipped",
+          "score": 0,
+          "cascade_from": []
+        }
+      ],
+      "expected_final_score": {
+        "min": 6.5,
+        "max": 7.4
+      }
+    }
+  ]
+}
