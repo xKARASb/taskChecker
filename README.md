@@ -2,7 +2,7 @@
 
 Teachers publish economics tasks. Students open a share link and submit a solution. Grading is split into a deterministic check and three GigaChat stages (rubric, normalization, logic, arbitration). Module boundaries and JSON contracts are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-Stage implementations are stubs (`NotImplementedError`) except the health check, teacher auth, the task API, the database schema, the contracts, the mock LLM, the hash / quote helpers, and `complete_structured`. Endpoint list: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (API section).
+Stage 3A (`grade_deterministic`) scores numbers, units, and formulas in Python. Stage 3B (`grade_logic`) scores economic logic from quotes in the submission. The other stage functions are still stubs (`NotImplementedError`). Health, teacher auth, the task API, the database schema, the contracts, the mock LLM, the hash / quote helpers, and `complete_structured` are in place. Endpoint list: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (API section).
 
 ## Run
 
