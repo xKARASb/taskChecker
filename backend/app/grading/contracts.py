@@ -41,6 +41,20 @@ class ECFPolicy(StrEnum):
     ZERO = "zero"
 
 
+class NumericFormulaPolicy(StrEnum):
+    """How a right number is scored when the written formula is not the expected form.
+
+    ``award_value`` (default): once every expected value of a checkpoint is reached,
+    that checkpoint keeps its full deterministic score. A formula that is neither
+    equivalent nor listed does not take those points away. Formula-only checkpoints
+    still need a matching formula. ``require_formula`` counts a checked formula as
+    one more required part, so a different form lowers the score.
+    """
+
+    AWARD_VALUE = "award_value"
+    REQUIRE_FORMULA = "require_formula"
+
+
 class SubmissionStatus(StrEnum):
     PENDING = "pending"
     GRADING = "grading"
@@ -97,6 +111,14 @@ class Checkpoint(_Contract):
     depends_on: list[str] = Field(default_factory=list)
     expected_values: list[ExpectedValue] = Field(default_factory=list)
     expected_formula: str | None = None
+    alternative_formulas: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Other accepted methods for this checkpoint. A student expression "
+            "equivalent to expected_formula or to any entry here is the right "
+            "formula. Empty when there is no second method."
+        ),
+    )
     rubric_criteria: list[str] = Field(
         default_factory=list,
         description="What earns the logic points: argumentation, interpretation, curve direction.",
