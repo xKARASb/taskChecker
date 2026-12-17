@@ -69,12 +69,13 @@ async def _build(
     max_score: float = 5,
     guidelines: str | None = "штрафуйте арифметику отдельно",
     task_text: str = "Найдите TC и MC.",
+    reference_solution: str = "TC = 100 + 5Q, MC = 5.",
 ) -> tuple[RubricBuildResult, MockLLMProvider]:
     provider = MockLLMProvider(script=script, default=default)
     result = await build_rubric(
         provider=provider,
         task_text=task_text,
-        reference_solution="TC = 100 + 5Q, MC = 5.",
+        reference_solution=reference_solution,
         max_score=max_score,
         guidelines=guidelines,
         model="GigaChat-2-Pro",
@@ -115,6 +116,11 @@ async def test_build_rubric_accepts_a_valid_draft_and_keeps_the_prompt_small() -
     assert "rubric_criteria" in system
     assert "tolerance_abs" in system
     assert "depends_on" in system
+    assert "economic_logic" in system
+    assert "direction" in system
+    assert "positive magnitude" in system
+    assert "Q = (a - c)/(2*b)" in system
+    assert "Quantity name, e.g. MC" not in system
     assert "<student_submission>" not in user
     assert "<task_statement>" in user
     assert "Найдите TC и MC." in user
@@ -323,6 +329,139 @@ async def test_non_finite_max_score_does_not_call_the_model() -> None:
     assert result.needs_manual_review is True
     assert result.rubric is None
     assert provider.calls == []
+
+
+@pytest.mark.asyncio
+async def test_logic_points_on_a_numeric_checkpoint_are_coerced() -> None:
+    slipped = json.loads(_payload([_checkpoint("elasticity", 4)], max_score=4))
+    slipped["checkpoints"][0]["logic_max_score"] = 1
+    promoted = json.loads(_payload([_checkpoint("elasticity", 4)], max_score=4))
+    promoted["checkpoints"][0]["logic_max_score"] = 1
+    promoted["checkpoints"][0]["rubric_criteria"] = ["товары — заменители"]
+
+    zeroed, zero_provider = await _build(
+        script=[json.dumps(slipped)],
+        max_score=4,
+    )
+    hybrid, hybrid_provider = await _build(
+        script=[json.dumps(promoted)],
+        max_score=4,
+    )
+
+    assert zeroed.needs_manual_review is False
+    assert zeroed.rubric is not None
+    assert zeroed.rubric.checkpoints[0].type is CheckpointType.NUMERIC
+    assert zeroed.rubric.checkpoints[0].logic_max_score == 0
+    assert len(zero_provider.calls) == 1
+    assert hybrid.rubric is not None
+    assert hybrid.rubric.checkpoints[0].type is CheckpointType.HYBRID
+    assert hybrid.rubric.checkpoints[0].logic_max_score == pytest.approx(1)
+    assert hybrid.rubric.checkpoints[0].deterministic_max_score == pytest.approx(3)
+    assert len(hybrid_provider.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_reference_conclusion_is_scored_even_if_the_model_omits_it() -> None:
+    numeric = _payload([_checkpoint("price", 10)], max_score=10)
+    reference = "Цена выше предельных издержек, поэтому фирма в прибыли."
+    result, provider = await _build(
+        script=[numeric, numeric],
+        max_score=10,
+        reference_solution=reference,
+        task_text="Цена выше или ниже предельных издержек?",
+    )
+
+    assert result.needs_manual_review is False
+    rubric = result.rubric
+    assert rubric is not None
+    logic = [item for item in rubric.checkpoints if item.type is CheckpointType.ECONOMIC_LOGIC]
+    assert logic
+    assert logic[0].rubric_criteria
+    assert "прибыл" in logic[0].rubric_criteria[0]
+    assert logic[0].max_score == pytest.approx(2)
+    assert sum(item.max_score for item in rubric.checkpoints) == pytest.approx(10)
+    assert len(provider.calls) == 2
+    assert "economic_logic" in provider.calls[1].messages[1].content
+
+
+@pytest.mark.asyncio
+async def test_chained_formula_fills_depends_on() -> None:
+    output = _checkpoint("output", 2)
+    output["expected_values"] = [{"quantity": "q1", "value": 8, "unit": "шт."}]
+    output["expected_formula"] = None
+    price = _checkpoint("price", 3)
+    price["expected_values"] = [{"quantity": "P", "value": 12, "unit": "руб."}]
+    price["expected_formula"] = "P = 28 - (q1 + q2)"
+    price["depends_on"] = []
+    result, provider = await _build(
+        script=[_payload([output, price], max_score=5)],
+        max_score=5,
+    )
+
+    assert result.rubric is not None
+    assert result.rubric.checkpoints[1].depends_on == ["output"]
+    assert len(provider.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_decrease_is_stored_as_magnitude_and_direction() -> None:
+    change = _checkpoint("mass_change", 4)
+    change["expected_values"] = [
+        {"quantity": "change_in_money_supply", "value": -100, "unit": "млрд руб."}
+    ]
+    change["expected_formula"] = (
+        "change_in_money_supply = money_base * (multiplier - new_multiplier)"
+    )
+    conclusion = _checkpoint("story", 1, checkpoint_type="economic_logic")
+    result, _provider = await _build(
+        script=[_payload([change, conclusion], max_score=5)],
+        max_score=5,
+        task_text="На сколько миллиардов рублей сократится денежная масса?",
+        reference_solution="Сокращение равно 100.",
+    )
+
+    assert result.rubric is not None
+    stored = result.rubric.checkpoints[0].expected_values[0]
+    assert stored.value == pytest.approx(100)
+    assert stored.direction == "decrease"
+
+
+@pytest.mark.asyncio
+async def test_a_signed_after_minus_before_change_keeps_its_sign() -> None:
+    change = _checkpoint("wage_bill", 5)
+    change["title"] = "Изменение фонда"
+    change["expected_values"] = [{"quantity": "change", "value": -800, "unit": "руб."}]
+    change["expected_formula"] = (
+        "change = wage_after * employment_after - wage_before * employment_before"
+    )
+    result, _provider = await _build(
+        script=[_payload([change], max_score=5)],
+        max_score=5,
+        task_text="Найдите изменение фонда (после минус до).",
+        reference_solution="Изменение 1600 - 2400 = -800.",
+    )
+
+    assert result.rubric is not None
+    stored = result.rubric.checkpoints[0].expected_values[0]
+    assert stored.value == pytest.approx(-800)
+    assert stored.direction == "decrease"
+
+
+@pytest.mark.asyncio
+async def test_an_unsolved_relation_gains_a_solved_equation() -> None:
+    reaction = _checkpoint("reaction", 5, checkpoint_type="formula")
+    reaction["expected_formula"] = "28 - 2*q1 - q2 = 4"
+    reaction["expected_values"] = []
+    result, _provider = await _build(
+        script=[_payload([reaction], max_score=5)],
+        max_score=5,
+    )
+
+    assert result.rubric is not None
+    checkpoint = result.rubric.checkpoints[0]
+    alternatives = checkpoint.alternative_formulas
+    assert any(item.startswith("q1 =") and "q2" in item for item in alternatives)
+    assert checkpoint.expected_formula == "28 - 2*q1 - q2 = 4"
 
 
 @pytest.fixture
