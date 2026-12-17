@@ -1,6 +1,8 @@
 import json
+from pathlib import Path
 
 import pytest
+from app.config import get_settings
 from app.grading.contracts import (
     Checkpoint,
     CheckpointType,
@@ -11,8 +13,11 @@ from app.grading.contracts import (
 from app.grading.hashing import normalized_submission_hash
 from app.grading.normalizer import NormalizationFailed, normalize_submission
 from app.grading.safety import wrap_student_submission
+from app.llm import ModelRole
 from app.llm.mock import MockLLMProvider
 from app.llm.structured import INJECTION_SAFETY_PREAMBLE
+
+_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "economics"
 
 _SECRET_VALUE = 424242.5
 _SECRET_FORMULA = "SECRET_FORMULA_9f3a"
@@ -363,9 +368,12 @@ async def test_validation_failure_asks_for_manual_review() -> None:
         )
     assert caught.value.needs_manual_review is True
     assert "no JSON value found" in caught.value.error
-    assert len(provider.calls) == 2
+    strong = get_settings().model_name(ModelRole.STRONG)
+    assert [call.model for call in provider.calls] == ["fast", "fast", strong, strong]
     assert provider.calls[1].temperature == 0.0
+    assert provider.calls[3].temperature == 0.0
     assert "Validation error" in provider.calls[1].messages[-1].content
+    assert "Validation error" in provider.calls[3].messages[-1].content
 
 
 @pytest.mark.asyncio
@@ -409,3 +417,147 @@ async def test_retry_uses_the_valid_reply() -> None:
     assert result.numbers == []
     assert [claim.quote for claim in result.claims] == ["Прибыль равна 10 руб."]
     assert result.claims[0].checkpoint_id is None
+
+
+def _fixture(name: str) -> dict:
+    return json.loads((_FIXTURES / name).read_text(encoding="utf-8"))
+
+
+def _submission(case: dict, submission_id: str) -> dict:
+    return next(item for item in case["submissions"] if item["id"] == submission_id)
+
+
+def _by_quantity(result: NormalizedSubmission) -> dict[str, object]:
+    return {number.quantity: number for number in result.numbers}
+
+
+async def _from_empty_model(case: dict, submission_id: str) -> NormalizedSubmission:
+    submission = _submission(case, submission_id)
+    provider = MockLLMProvider(default="{}")
+    result = await normalize_submission(
+        provider=provider,
+        student_text=submission["text"],
+        rubric=Rubric.model_validate(case["rubric"]),
+        model="fast",
+    )
+    assert len(provider.calls) == 1
+    return result
+
+
+@pytest.mark.asyncio
+async def test_empty_completion_is_retried_on_the_strong_model() -> None:
+    student = "Прибыль равна 10 руб."
+    valid = _payload(
+        numbers=[
+            _number(
+                checkpoint_id="profit",
+                quantity="profit",
+                raw_text="10 руб.",
+                value=10,
+                unit="руб.",
+            )
+        ]
+    )
+    provider = MockLLMProvider(script=["", "  ", valid])
+    rubric = Rubric(
+        max_score=1,
+        entities=["profit"],
+        checkpoints=[
+            Checkpoint(
+                id="profit",
+                title="Прибыль",
+                type=CheckpointType.NUMERIC,
+                max_score=1,
+                expected_values=[ExpectedValue(quantity="profit", value=10, unit="руб.")],
+            )
+        ],
+    )
+    result = await normalize_submission(
+        provider=provider,
+        student_text=student,
+        rubric=rubric,
+        model="fast",
+    )
+    strong = get_settings().model_name(ModelRole.STRONG)
+    assert [call.model for call in provider.calls] == ["fast", "fast", strong]
+    assert result.numbers[0].quantity == "profit"
+    assert result.numbers[0].normalized_value == 10
+    assert "Do not drop A = B" in provider.calls[0].messages[0].content
+
+
+@pytest.mark.asyncio
+async def test_explicit_rate_overrides_a_wrong_model_number() -> None:
+    case = _fixture("npv.json")
+    submission = _submission(case, "annuity_factor")
+    provider = MockLLMProvider(
+        script=[
+            _payload(
+                numbers=[
+                    _number(
+                        checkpoint_id="r",
+                        quantity="r",
+                        raw_text="r = 0.1",
+                        value=10,
+                        unit="%",
+                    )
+                ]
+            )
+        ]
+    )
+    result = await normalize_submission(
+        provider=provider,
+        student_text=submission["text"],
+        rubric=Rubric.model_validate(case["rubric"]),
+        model="fast",
+    )
+    rate = _by_quantity(result)["r"]
+    assert rate.value == 0.1
+    assert rate.normalized_value == pytest.approx(0.1)
+    assert len(provider.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_fixture_assignments_survive_an_empty_model_reply() -> None:
+    market = await _from_empty_model(_fixture("market_tax.json"), "right_numbers_wrong_burden")
+    assert any(formula.expression == "Q_d = Q_s" for formula in market.formulas)
+
+    gdp = await _from_empty_model(_fixture("gdp_deflator.json"), "inflation_in_percent")
+    assert any(formula.expression == "Defl = NGDP/RGDP*100" for formula in gdp.formulas)
+    assert _by_quantity(gdp)["Defl"].normalized_value == 115
+    assert _by_quantity(gdp)["Inf"].value == 15
+    assert _by_quantity(gdp)["Inf"].normalized_value == pytest.approx(0.15)
+
+    monopoly = await _from_empty_model(_fixture("monopoly.json"), "profit_in_thousands")
+    assert any(formula.expression == "MR = MC" for formula in monopoly.formulas)
+    assert any(formula.expression == "MR = 80 - 4*Q" for formula in monopoly.formulas)
+
+    percent = await _from_empty_model(_fixture("elasticity.json"), "percent_unit")
+    elasticity = _by_quantity(percent)["E_d"]
+    assert elasticity.value == -50
+    assert elasticity.unit == "%"
+    assert elasticity.normalized_value == pytest.approx(-0.5)
+    assert any(formula.expression == "E_d = (dQ/Q)/(dP/P)" for formula in percent.formulas)
+
+    method = await _from_empty_model(_fixture("elasticity.json"), "percent_method")
+    assert _by_quantity(method)["E_d"].normalized_value == pytest.approx(-0.5)
+    assert _by_quantity(method)["Q"].normalized_value == 80
+    assert any(formula.expression == "E_d = (dQ/Q)/(dP/P)" for formula in method.formulas)
+
+    slip = await _from_empty_model(_fixture("elasticity.json"), "arithmetic_slip")
+    assert _by_quantity(slip)["E_d"].value == pytest.approx(-0.4)
+
+    rate = await _from_empty_model(_fixture("npv.json"), "annuity_factor")
+    assert _by_quantity(rate)["r"].normalized_value == pytest.approx(0.1)
+    percent_rate = await _from_empty_model(_fixture("npv.json"), "thousands_and_percent")
+    written = _by_quantity(percent_rate)["r"]
+    assert written.value == 10
+    assert written.normalized_value == pytest.approx(0.1)
+
+    costs = await _from_empty_model(_fixture("costs.json"), "afc_plus_avc")
+    assert _by_quantity(costs)["TC"].normalized_value == 90
+    assert _by_quantity(costs)["MC"].normalized_value == 14
+    assert any(formula.expression == "TC = FC + VC" for formula in costs.formulas)
+
+    surplus = await _from_empty_model(_fixture("consumer_surplus.json"), "integral")
+    assert _by_quantity(surplus)["PS"].normalized_value == 72
+    assert _by_quantity(surplus)["CS"].normalized_value == 216
