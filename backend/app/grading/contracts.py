@@ -99,6 +99,15 @@ class ExpectedValue(_Contract):
     quantity: str = Field(min_length=1, description="Quantity name, e.g. MC, elasticity, profit.")
     value: float
     unit: str | None = None
+    direction: str | None = Field(
+        default=None,
+        pattern="^(increase|decrease)$",
+        description=(
+            "For a change whose value is the positive magnitude: increase or decrease. "
+            "Omit for a level such as price, quantity, or a signed after-minus-before "
+            "difference that keeps its sign."
+        ),
+    )
 
 
 class Checkpoint(_Contract):

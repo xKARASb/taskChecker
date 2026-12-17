@@ -7,20 +7,23 @@ document on ``rubrics.body`` for ``(task_id, task_version)``. Do not call this
 per submission. This module does not import SQLAlchemy.
 
 ``build_rubric`` uses ``complete_structured`` with ``ModelRole.STRONG``,
-temperature ``RUBRIC_TEMPERATURE``, and a draft of the ``Rubric`` contract so
-checkpoint scores can be rescaled before ``Rubric``'s exact-sum check. Unique
-ids, earlier-only ``depends_on`` (no cycles), and a failed rescale become
+temperature ``RUBRIC_TEMPERATURE``, a compact schema in the prompt, and a draft
+of the ``Rubric`` contract so checkpoint scores can be rescaled before
+``Rubric``'s exact-sum check. Fixable field slips are coerced. Unique ids,
+earlier-only ``depends_on`` (no cycles), and a failed rescale become
 ``needs_manual_review`` after one corrective attempt. Nothing partial is returned.
 """
 
 import math
 import re
 from dataclasses import dataclass
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from sympy import simplify, solve
 
-from app.grading.contracts import Checkpoint, CheckpointType, Rubric
-from app.grading.deterministic import _FormulaError, _parse_formula
+from app.grading.contracts import Checkpoint, CheckpointType, ExpectedValue, Rubric
+from app.grading.deterministic import _FormulaError, _parse_formula, quantity_key
 from app.llm.base import LLMProvider, ModelRole
 from app.llm.structured import complete_structured
 
@@ -46,6 +49,7 @@ _RUBRIC_SYSTEM_PROMPT = "\n".join(
         "",
         "Atomic checkpoints / атомарные критерии: one quantity, one formula, or one",
         "economic claim per checkpoint. Do not merge unrelated steps.",
+        "expected_values holds that one result, not its inputs and not a second result.",
         "Один checkpoint — одна величина, одна формула или одно экономическое утверждение.",
         "",
         "type:",
@@ -55,6 +59,13 @@ _RUBRIC_SYSTEM_PROMPT = "\n".join(
         "- formula: an algebraic relation. Set expected_formula. No logic points.",
         "- economic_logic: interpretation, causality, curve-shift direction, or a verbal",
         "  conclusion. Fill rubric_criteria. deterministic_max_score must be omitted or 0.",
+        "  If the reference draws an economic conclusion — a comparison, a classification",
+        "  (substitutes or complements, who has the advantage), profit or loss, a binding",
+        "  constraint, or the direction of a change — the rubric must contain an",
+        "  economic_logic checkpoint for it. A numeric-only rubric is incomplete.",
+        "  rubric_criteria states the correct conclusion. common_mistakes includes the",
+        "  reversed conclusion. Give that checkpoint a real share of the points, about",
+        "  a fifth. Если эталон делает экономический вывод, нужен economic_logic.",
         "- hybrid: a number or formula AND an explanation. Set both",
         "  deterministic_max_score and logic_max_score; they must sum to this",
         "  checkpoint's max_score. Fill expected_values and/or expected_formula, plus",
@@ -62,8 +73,13 @@ _RUBRIC_SYSTEM_PROMPT = "\n".join(
         "",
         "ids are unique short Latin slugs (tc, mc, elasticity).",
         "depends_on lists only ids of earlier checkpoints. No self-links, no forward",
-        "references, no cycles. Use depends_on when a later step uses an earlier result",
-        "so a cascade error can be tracked. depends_on — только id более ранних шагов.",
+        "references, no cycles. If a later formula or value uses a quantity from an",
+        "earlier checkpoint, depends_on must include that earlier id. Price computed",
+        "from output depends on the output checkpoint. Profit computed from price",
+        "depends on the price checkpoint. Elasticity computed from a quantity depends",
+        "on that quantity. Leave depends_on empty only when the step does not use an",
+        "earlier result. depends_on — только id более ранних шагов, и обязательно",
+        "для шага, который подставляет предыдущий результат.",
         "",
         "Scores: each checkpoint max_score is >= 0 and the checkpoints sum exactly to",
         "the task max score. Put that same number in the rubric max_score.",
@@ -73,6 +89,12 @@ _RUBRIC_SYSTEM_PROMPT = "\n".join(
         "number in the canonical unit, and unit (руб., шт., %, долл.). Match the unit",
         "written in the reference. If the reference says тыс. руб., the unit is",
         "\"тыс. руб.\" and the value is the number in thousands. Do not silently convert.",
+        "A change or difference stores the positive magnitude and a direction.",
+        "direction is \"decrease\" or \"increase\". A fall of 100 is value 100 and",
+        "direction decrease, not the lone number -100. Name the quantity for that",
+        "direction (reduction, decrease, increase). If the question asks for a signed",
+        "after-minus-before difference, keep the signed value and still set direction.",
+        "Изменение хранит модуль и направление, а не один отрицательный знак.",
         "",
         "tolerance_abs and tolerance_rel are optional tolerance hints for that checkpoint.",
         "Set them only when this step needs a band other than the course default",
@@ -80,14 +102,20 @@ _RUBRIC_SYSTEM_PROMPT = "\n".join(
         "Omit them to keep the course default. Это подсказки допуска, не отдельные баллы.",
         "",
         "expected_formula is one equation the grader can turn into a sympy expression.",
-        "Use LHS = RHS or a bare expression. Write a derivative as dTC/dQ, not",
-        "Derivative(...) and not LaTeX. Examples: TC = 100 + 5*Q, MC = dTC/dQ,",
-        "MR = dTR/dQ, E_d = dQ/dP * P/Q. No Eq(...), no prose. Формула без LaTeX.",
+        "Prefer LHS = RHS with the checkpoint's unknown isolated, and put other",
+        "equivalent arrangements in alternative_formulas. Equivalence compares",
+        "equations, so a bare expression or an unsolved relation needs the solved",
+        "equation beside it. Example: expected_formula Q = (a - c)/(2*b) and",
+        "alternative a - 2*b*Q = c. Use * for multiplication. Write a derivative as",
+        "dTC/dQ, not Derivative(...) and not LaTeX. Examples: TC = 100 + 5*Q,",
+        "MC = dTC/dQ, MR = dTR/dQ, E_d = dQ/dP * P/Q. No Eq(...), no prose.",
+        "Формула без LaTeX, в виде уравнения, пригодного для проверки эквивалентности.",
         "",
         "alternative_formulas: other accepted equations for the same checkpoint.",
-        "Each one must parse like expected_formula. List a method the reference",
-        "solution or the teacher guidelines treat as the same step, even when the",
-        "symbols are not the same. Examples: AC = TC/Q with AC = AFC + AVC;",
+        "Each one must parse like expected_formula. Include an algebraically",
+        "equivalent arrangement (the solved unknown, or the unsolved relation)",
+        "and a method the reference or the teacher guidelines treat as the same step,",
+        "even when the symbols differ. Examples: AC = TC/Q with AC = AFC + AVC;",
         "E_d = (dQ/dP)*(P/Q) with E_d = (dQ/Q)/(dP/P); NPV = -I + PV1 + PV2 with",
         "the annuity factor NPV = -I + C*(1/(1+r) + 1/(1+r)**2). Do not repeat",
         "expected_formula. Use an empty list when there is only one method.",
@@ -117,6 +145,22 @@ class _RubricDraft(BaseModel):
     entities: list[str] = Field(default_factory=list)
     max_score: float = Field(ge=0)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _repair_fixable_fields(cls, data: Any) -> Any:
+        """Coerce score fields the contract would reject, instead of dropping the rubric."""
+
+        if not isinstance(data, dict):
+            return data
+        checkpoints = data.get("checkpoints")
+        if not isinstance(checkpoints, list):
+            return data
+        repaired = [
+            _repair_raw_checkpoint(dict(item)) if isinstance(item, dict) else item
+            for item in checkpoints
+        ]
+        return {**data, "checkpoints": repaired}
+
 
 @dataclass(frozen=True)
 class RubricBuildResult:
@@ -143,7 +187,10 @@ async def build_rubric(
     ``max_score``, the scores are rescaled and hybrid parts keep their ratio.
     Duplicate ids, a ``depends_on`` that is not an earlier id, a cycle, or a
     zero weight total that cannot be rescaled are sent back once and then
-    returned as ``needs_manual_review``.
+    returned as ``needs_manual_review``. A fixable field, such as
+    ``logic_max_score`` on a numeric checkpoint, is coerced. When the reference
+    states an economic conclusion and the draft has no logic checkpoint, the
+    model is asked once and then a conclusion checkpoint is added.
     """
 
     if isinstance(max_score, bool) or not isinstance(max_score, int | float):
@@ -154,7 +201,7 @@ async def build_rubric(
 
     feedback: str | None = None
     last_error = "rubric post-validation failed"
-    for _attempt in range(_POST_VALIDATION_ATTEMPTS):
+    for attempt in range(_POST_VALIDATION_ATTEMPTS):
         result = await complete_structured(
             provider=provider,
             role=ModelRole.STRONG,
@@ -169,14 +216,29 @@ async def build_rubric(
             response_model=_RubricDraft,
             temperature=RUBRIC_TEMPERATURE,
             model=model,
+            compact_schema=True,
         )
         if result.needs_manual_review or result.value is None:
             return _manual(result.error or "rubric response failed validation")
+        ensure_logic = attempt + 1 == _POST_VALIDATION_ATTEMPTS
         try:
-            rubric = _assemble_rubric(result.value, task_max)
+            rubric = _assemble_rubric(
+                result.value,
+                task_max,
+                task_text=task_text,
+                reference_solution=reference_solution,
+                ensure_logic=ensure_logic,
+            )
         except (ValueError, ValidationError) as exc:
             last_error = _error_text(exc)
             feedback = _retry_feedback(last_error)
+            continue
+        if _needs_conclusion(reference_solution) and not _has_logic(rubric.checkpoints):
+            last_error = (
+                "reference states an economic conclusion but the rubric has no "
+                "economic_logic checkpoint"
+            )
+            feedback = _logic_retry_feedback(reference_solution)
             continue
         return RubricBuildResult(rubric=rubric, needs_manual_review=False, error=None)
     return _manual(last_error)
@@ -229,19 +291,581 @@ def _retry_feedback(error: str) -> str:
     )
 
 
-def _assemble_rubric(draft: _RubricDraft, task_max: float) -> Rubric:
-    structural = _structural_error(draft.checkpoints)
+def _logic_retry_feedback(reference: str) -> str:
+    quoted = " | ".join(_conclusion_criteria(reference))
+    return "\n".join(
+        [
+            "The previous rubric was rejected by post-validation.",
+            "The reference draws an economic conclusion, but no checkpoint has type",
+            "economic_logic.",
+            "Add one economic_logic checkpoint for that conclusion.",
+            "Its rubric_criteria must state the conclusion, and common_mistakes must",
+            "include the reversed conclusion. Give it about a fifth of the points.",
+            f"Conclusion in the reference: {quoted}",
+            "Return one new full JSON rubric.",
+        ]
+    )
+
+
+def _assemble_rubric(
+    draft: _RubricDraft,
+    task_max: float,
+    *,
+    task_text: str,
+    reference_solution: str,
+    ensure_logic: bool,
+) -> Rubric:
+    checkpoints = [
+        _repair_changes(item, task_text, reference_solution) for item in draft.checkpoints
+    ]
+    checkpoints = [_repair_equations(item) for item in checkpoints]
+    checkpoints = _infer_dependencies(checkpoints)
+    checkpoints = _fill_logic_criteria(checkpoints, reference_solution)
+    if ensure_logic and _needs_conclusion(reference_solution) and not _has_logic(checkpoints):
+        checkpoints = _append_conclusion(checkpoints, reference_solution)
+    structural = _structural_error(checkpoints)
     if structural is not None:
         raise ValueError(structural)
-    formula = _formula_error(draft.checkpoints)
+    formula = _formula_error(checkpoints)
     if formula is not None:
         raise ValueError(formula)
-    checkpoints = _rescale(draft.checkpoints, task_max)
+    checkpoints = _rescale(checkpoints, task_max)
     return Rubric(
         checkpoints=checkpoints,
         entities=_clean_labels(draft.entities),
         max_score=task_max,
     )
+
+
+_DECREASE_DIRECTION = {
+    "decrease",
+    "reduction",
+    "fall",
+    "drop",
+    "down",
+    "сокращение",
+    "уменьшение",
+    "снижение",
+}
+_INCREASE_DIRECTION = {"increase", "rise", "growth", "up", "увеличение", "рост"}
+_CHANGE_NAME = re.compile(
+    r"(?<![A-Za-z])(change|delta|difference|reduction|decrease|increase|growth|drop)"
+    r"(?![A-Za-z])|изменен|сокращен|снижен|разниц|прирост|паден|уменьшен|увелич",
+    re.IGNORECASE,
+)
+_MAGNITUDE_NAME = re.compile(
+    r"(?<![A-Za-z])(reduction|decrease|increase|growth|drop)(?![A-Za-z])"
+    r"|сокращен|снижен|прирост|паден|уменьшен|увелич",
+    re.IGNORECASE,
+)
+_SIGNED_DIFFERENCE = re.compile(
+    r"после\s+минус\s+до|after\s+minus\s+before|after\s*[-−–]\s*before|signed\s+change",
+    re.IGNORECASE,
+)
+_ASKS_MAGNITUDE = re.compile(
+    r"на\s+сколько[\s\S]{0,80}?(?:сократ|уменьш|сниз|вырас|увелич|упад)"
+    r"|(?:сократ|уменьш|сниз|вырас|увелич|упад)\w*\s+на\b"
+    r"|how\s+much\b[\s\S]{0,80}?(?:fall|drop|decrease|rise|increase|grow)"
+    r"|(?:decrease|increase|fall|drop|rise)s?\s+by\b"
+    r"|reduction\s+of\b",
+    re.IGNORECASE,
+)
+_CONCLUSION = re.compile(
+    r"поэтому|следовательно|значит|таким образом|отсюда следует|"
+    r"заменител\w*|дополнител\w*|сравнительн\w*\s+преимуществ\w*|"
+    r"в убытк\w*|в прибыл\w*|связыва\w*\s+рын|избыт\w*|дефицит\w*|"
+    r"(?<![\w])выше(?![\w])|(?<![\w])ниже(?![\w])|"
+    r"увеличива\w*|сокраща\w*|снижа\w*|уменьша\w*|"
+    r"therefore|hence|substitute\w*|complement\w*|comparative\s+advantage|"
+    r"\ba loss\b|in profit|binding|surplus|shortage|"
+    r"higher than|lower than|\bincreases\b|\bdecreases\b",
+    re.IGNORECASE,
+)
+_SOLVED_SIDE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_SENTENCE = re.compile(r"[^.!?\n]+[.!?]?")
+
+
+def _repair_raw_checkpoint(item: dict[str, Any]) -> dict[str, Any]:
+    """Make one checkpoint dict pass ``Checkpoint`` without dropping the rubric."""
+
+    kind = item.get("type")
+    kind_text = kind.value if isinstance(kind, CheckpointType) else str(kind or "")
+    max_score = _as_float(item.get("max_score"))
+    if max_score is None or max_score < 0:
+        max_score = 0.0
+    logic = _as_float(item.get("logic_max_score"))
+    deterministic = _as_float(item.get("deterministic_max_score"))
+    criteria = item.get("rubric_criteria")
+    has_criteria = isinstance(criteria, list) and any(str(part).strip() for part in criteria)
+    if kind_text in {CheckpointType.NUMERIC.value, CheckpointType.FORMULA.value}:
+        if logic not in (None, 0.0) and has_criteria:
+            logic_part = min(max(logic or 0.0, 0.0), max_score)
+            item["type"] = CheckpointType.HYBRID.value
+            item["logic_max_score"] = logic_part
+            item["deterministic_max_score"] = max_score - logic_part
+        elif logic not in (None, 0.0):
+            item["logic_max_score"] = 0.0
+    elif kind_text == CheckpointType.ECONOMIC_LOGIC.value:
+        if deterministic not in (None, 0.0):
+            item["deterministic_max_score"] = 0.0
+        if logic not in (None, 0.0):
+            item["logic_max_score"] = max_score
+    elif kind_text == CheckpointType.HYBRID.value:
+        deterministic_part, logic_part = _hybrid_draft_parts(deterministic, logic, max_score)
+        item["deterministic_max_score"] = deterministic_part
+        item["logic_max_score"] = logic_part
+    for key in ("tolerance_abs", "tolerance_rel"):
+        tolerance = _as_float(item.get(key))
+        if tolerance is not None and tolerance < 0:
+            item[key] = None
+    values = item.get("expected_values")
+    if isinstance(values, list):
+        item["expected_values"] = [
+            _repair_raw_value(dict(value)) if isinstance(value, dict) else value for value in values
+        ]
+    return item
+
+
+def _repair_raw_value(value: dict[str, Any]) -> dict[str, Any]:
+    direction = value.get("direction")
+    if direction is None or direction == "":
+        value.pop("direction", None)
+        return value
+    if not isinstance(direction, str):
+        value["direction"] = None
+        return value
+    cleaned = _direction_word(direction)
+    if cleaned is None:
+        value.pop("direction", None)
+    else:
+        value["direction"] = cleaned
+    return value
+
+
+def _direction_word(text: str) -> str | None:
+    folded = text.strip().casefold()
+    if folded in _DECREASE_DIRECTION:
+        return "decrease"
+    if folded in _INCREASE_DIRECTION:
+        return "increase"
+    return None
+
+
+def _hybrid_draft_parts(
+    deterministic: float | None,
+    logic: float | None,
+    max_score: float,
+) -> tuple[float, float]:
+    if deterministic is None and logic is None:
+        half = max_score / 2
+        return half, max_score - half
+    if deterministic is None:
+        logic_part = min(max(logic or 0.0, 0.0), max_score)
+        return max_score - logic_part, logic_part
+    if logic is None:
+        deterministic_part = min(max(deterministic, 0.0), max_score)
+        return deterministic_part, max_score - deterministic_part
+    deterministic_part = max(deterministic, 0.0)
+    logic_part = max(logic, 0.0)
+    total = deterministic_part + logic_part
+    if total <= _SCORE_TOLERANCE:
+        half = max_score / 2
+        return half, max_score - half
+    if abs(total - max_score) <= _SCORE_TOLERANCE:
+        return deterministic_part, logic_part
+    deterministic_part = deterministic_part / total * max_score
+    return deterministic_part, max_score - deterministic_part
+
+
+def _as_float(value: object) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int | float):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    if isinstance(value, str):
+        try:
+            number = float(value.strip().replace(",", "."))
+        except ValueError:
+            return None
+        return number if math.isfinite(number) else None
+    return None
+
+
+def _needs_conclusion(reference: str) -> bool:
+    return _CONCLUSION.search(reference) is not None
+
+
+def _has_logic(checkpoints: list[Checkpoint]) -> bool:
+    for checkpoint in checkpoints:
+        if checkpoint.type is CheckpointType.ECONOMIC_LOGIC:
+            return True
+        if checkpoint.type is CheckpointType.HYBRID and checkpoint.rubric_criteria:
+            return True
+    return False
+
+
+def _conclusion_criteria(reference: str) -> list[str]:
+    found: list[str] = []
+    for match in _SENTENCE.findall(reference):
+        text = " ".join(match.split())
+        if text and _CONCLUSION.search(text):
+            found.append(text[:300])
+        if len(found) == 3:
+            break
+    if not found:
+        return ["Верный экономический вывод эталона, а не противоположный."]
+    return found
+
+
+def _fill_logic_criteria(
+    checkpoints: list[Checkpoint],
+    reference: str,
+) -> list[Checkpoint]:
+    if not _needs_conclusion(reference):
+        return checkpoints
+    criteria = _conclusion_criteria(reference)
+    filled: list[Checkpoint] = []
+    for checkpoint in checkpoints:
+        if checkpoint.type is not CheckpointType.ECONOMIC_LOGIC:
+            filled.append(checkpoint)
+            continue
+        updates: dict[str, Any] = {}
+        if not checkpoint.rubric_criteria:
+            updates["rubric_criteria"] = criteria
+        if not checkpoint.common_mistakes:
+            updates["common_mistakes"] = [
+                "противоположный вывод при тех же числах",
+                "reversed conclusion",
+            ]
+        filled.append(checkpoint.model_copy(update=updates) if updates else checkpoint)
+    return filled
+
+
+def _append_conclusion(checkpoints: list[Checkpoint], reference: str) -> list[Checkpoint]:
+    total = math.fsum(checkpoint.max_score for checkpoint in checkpoints)
+    weight = total * 0.25 if total > 0 else 1.0
+    conclusion = Checkpoint(
+        id=_fresh_id(checkpoints, "economic_conclusion"),
+        title="Экономический вывод",
+        type=CheckpointType.ECONOMIC_LOGIC,
+        max_score=weight,
+        rubric_criteria=_conclusion_criteria(reference),
+        common_mistakes=[
+            "противоположный вывод при тех же числах",
+            "reversed conclusion",
+        ],
+    )
+    return [*checkpoints, conclusion]
+
+
+def _fresh_id(checkpoints: list[Checkpoint], base: str) -> str:
+    taken = {checkpoint.id for checkpoint in checkpoints}
+    if base not in taken:
+        return base
+    index = 2
+    while f"{base}_{index}" in taken:
+        index += 1
+    return f"{base}_{index}"
+
+
+def _repair_changes(checkpoint: Checkpoint, task_text: str, reference: str) -> Checkpoint:
+    context = f"{task_text}\n{reference}"
+    signed = _SIGNED_DIFFERENCE.search(context) is not None
+    asks = _ASKS_MAGNITUDE.search(context) is not None
+    values: list[ExpectedValue] = []
+    changed = False
+    for expected in checkpoint.expected_values:
+        updated, did = _repair_one_change(
+            checkpoint,
+            expected,
+            signed=signed,
+            asks=asks,
+            context=context,
+        )
+        values.append(updated)
+        changed = changed or did
+    if not changed:
+        return checkpoint
+    return checkpoint.model_copy(update={"expected_values": values})
+
+
+def _repair_one_change(
+    checkpoint: Checkpoint,
+    expected: ExpectedValue,
+    *,
+    signed: bool,
+    asks: bool,
+    context: str,
+) -> tuple[ExpectedValue, bool]:
+    label = f"{expected.quantity} {checkpoint.title} {checkpoint.id}"
+    if _CHANGE_NAME.search(label) is None:
+        return expected, False
+    value = expected.value
+    constant = _formula_constant(checkpoint.expected_formula, expected.quantity)
+    if constant is not None:
+        value = constant
+    direction = expected.direction if expected.direction in {"increase", "decrease"} else None
+    if direction is None:
+        direction = _change_direction(label, context, value)
+    magnitude_name = _MAGNITUDE_NAME.search(label) is not None
+    prefer_magnitude = (asks or magnitude_name) and not (signed and not magnitude_name)
+    if value < 0 and prefer_magnitude and (constant is None or constant > 0):
+        value = abs(value)
+        direction = "decrease"
+    if value == expected.value and direction == expected.direction:
+        return expected, False
+    return expected.model_copy(update={"value": float(value), "direction": direction}), True
+
+
+def _change_direction(label: str, context: str, value: float) -> str | None:
+    if value < 0 or _word_in(label, _DECREASE_DIRECTION):
+        return "decrease"
+    if _word_in(label, _INCREASE_DIRECTION):
+        return "increase"
+    folded = context.casefold()
+    decrease = any(word in folded for word in ("сократ", "уменьш", "сниз", "decrease", "reduction"))
+    increase = any(word in folded for word in ("вырас", "увелич", "increase", "growth"))
+    if decrease and not increase:
+        return "decrease"
+    if increase and not decrease:
+        return "increase"
+    return None
+
+
+def _word_in(text: str, words: set[str]) -> bool:
+    parts = {part.casefold() for part in re.split(r"[^0-9A-Za-zА-Яа-яЁё]+", text) if part}
+    return bool(parts & words)
+
+
+def _formula_constant(formula: str | None, quantity: str) -> float | None:
+    if formula is None or not formula.strip():
+        return None
+    try:
+        parsed = _parse_formula(formula)
+    except _FormulaError:
+        return None
+    if not parsed.is_equation:
+        return None
+    target = quantity_key(quantity)
+    symbol = next(
+        (sym for sym in parsed.expr.free_symbols if quantity_key(str(sym)) == target),
+        None,
+    )
+    if symbol is None:
+        return None
+    try:
+        solutions = solve(parsed.expr, symbol)
+    except Exception:
+        return None
+    items = solutions if isinstance(solutions, list) else [solutions]
+    numbers: list[float] = []
+    for item in items:
+        if getattr(item, "free_symbols", None):
+            continue
+        number = _finite_number(item)
+        if number is not None:
+            numbers.append(number)
+    if len(numbers) == 1:
+        return numbers[0]
+    return None
+
+
+def _finite_number(expr: object) -> float | None:
+    try:
+        raw = expr.evalf() if hasattr(expr, "evalf") else expr
+        number = complex(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if abs(number.imag) > 1e-8 or not math.isfinite(number.real):
+        return None
+    return float(number.real)
+
+
+def _repair_equations(checkpoint: Checkpoint) -> Checkpoint:
+    formula = _usable_formula(checkpoint.expected_formula)
+    quantities = [item.quantity for item in checkpoint.expected_values]
+    if formula is not None and "=" not in formula:
+        bound = _bind_bare_expression(formula, quantities)
+        if bound is not None:
+            formula = bound
+    extras = [
+        usable
+        for item in checkpoint.alternative_formulas
+        if (usable := _usable_formula(item)) is not None
+    ]
+    if formula is not None and re.search(r"[A-Za-z]\s+[A-Za-z]", formula) is None:
+        extras.extend(_solved_alternatives(formula))
+    if formula == checkpoint.expected_formula and extras == checkpoint.alternative_formulas:
+        return checkpoint
+    return checkpoint.model_copy(
+        update={"expected_formula": formula, "alternative_formulas": extras}
+    )
+
+
+def _usable_formula(formula: str | None) -> str | None:
+    """A parseable equation, after closing a parenthesis or stripping LaTeX noise."""
+
+    if formula is None:
+        return None
+    text = formula.strip()
+    if text == "":
+        return None
+    if _parses(text):
+        return text
+    sanitized = _sanitize_formula(text)
+    if _parses(sanitized):
+        return sanitized
+    balanced = _with_balanced_parentheses(sanitized)
+    if balanced is not None and _parses(balanced):
+        return balanced
+    return None
+
+
+def _sanitize_formula(text: str) -> str:
+    cleaned = re.sub(
+        r"\\frac\s*\{([^{}]+)\}\{([^{}]+)\}",
+        r"(\1)/(\2)",
+        text,
+    )
+    cleaned = re.sub(r"\\[A-Za-z]+", "", cleaned)
+    for char in "\\{}[]'\"`@;":
+        cleaned = cleaned.replace(char, "")
+    return cleaned.strip()
+
+
+def _with_balanced_parentheses(text: str) -> str | None:
+    opens = text.count("(")
+    closes = text.count(")")
+    if opens == closes or text == "":
+        return None
+    if opens > closes:
+        return text + (")" * (opens - closes))
+    extra = closes - opens
+    chars = list(text)
+    for index in range(len(chars) - 1, -1, -1):
+        if extra == 0:
+            break
+        if chars[index] == ")":
+            chars[index] = ""
+            extra -= 1
+    return "".join(chars)
+
+
+def _bind_bare_expression(formula: str, quantities: list[str]) -> str | None:
+    """Turn a bare expression into ``quantity = expression`` when that is unambiguous."""
+
+    try:
+        parsed = _parse_formula(formula)
+    except _FormulaError:
+        return None
+    if parsed.is_equation:
+        return None
+    used = {quantity_key(str(sym)) for sym in parsed.expr.free_symbols}
+    missing = [quantity_key(name) for name in quantities if quantity_key(name) not in used]
+    if len(missing) != 1 or not missing[0]:
+        return None
+    equation = f"{missing[0]} = {formula.strip()}"
+    if _parses(equation):
+        return equation
+    return None
+
+
+def _parses(formula: str) -> bool:
+    try:
+        _parse_formula(formula)
+    except _FormulaError:
+        return False
+    return True
+
+
+def _solved_alternatives(formula: str) -> list[str]:
+    text = formula.strip()
+    if "=" not in text or _solved_symbol(text) is not None:
+        return []
+    try:
+        parsed = _parse_formula(text)
+    except _FormulaError:
+        return []
+    if not parsed.is_equation:
+        return []
+    added: list[str] = []
+    for sym in sorted(parsed.expr.free_symbols, key=str):
+        rendered = _solve_for(parsed.expr, sym)
+        if rendered is None or rendered in added or rendered == text:
+            continue
+        added.append(rendered)
+        if len(added) == 4:
+            break
+    return added
+
+
+def _solved_symbol(text: str) -> str | None:
+    if text.count("=") != 1:
+        return None
+    left = text.split("=", 1)[0].strip()
+    if _SOLVED_SIDE.fullmatch(left):
+        return left
+    return None
+
+
+def _solve_for(expr: object, sym: object) -> str | None:
+    try:
+        solutions = solve(expr, sym)  # type: ignore[arg-type]
+    except Exception:
+        return None
+    items = solutions if isinstance(solutions, list) else [solutions]
+    if len(items) != 1:
+        return None
+    rhs = items[0]
+    free = getattr(rhs, "free_symbols", None)
+    if not free or sym in free:
+        return None
+    try:
+        body = str(simplify(rhs))
+    except Exception:
+        body = str(rhs)
+    if len(body) > 200 or any(token in body for token in ("oo", "zoo", "nan", "I")):
+        return None
+    equation = f"{sym} = {body}"
+    try:
+        _parse_formula(equation)
+    except _FormulaError:
+        return None
+    return equation
+
+
+def _infer_dependencies(checkpoints: list[Checkpoint]) -> list[Checkpoint]:
+    ready: list[Checkpoint] = []
+    for checkpoint in checkpoints:
+        symbols = _formula_symbols(checkpoint)
+        deps = list(checkpoint.depends_on)
+        for earlier in ready:
+            produced = {quantity_key(item.quantity) for item in earlier.expected_values}
+            produced.add(earlier.id)
+            if symbols & produced and earlier.id not in deps:
+                deps.append(earlier.id)
+        if deps != checkpoint.depends_on:
+            checkpoint = checkpoint.model_copy(update={"depends_on": deps})
+        ready.append(checkpoint)
+    return ready
+
+
+def _formula_symbols(checkpoint: Checkpoint) -> set[str]:
+    found: set[str] = set()
+    formulas = [checkpoint.expected_formula, *checkpoint.alternative_formulas]
+    for formula in formulas:
+        if formula is None or not formula.strip():
+            continue
+        try:
+            parsed = _parse_formula(formula)
+        except _FormulaError:
+            continue
+        for sym in parsed.expr.free_symbols:
+            name = str(sym)
+            found.add(name)
+            found.add(quantity_key(name))
+    return found
 
 
 def _structural_error(checkpoints: list[Checkpoint]) -> str | None:
