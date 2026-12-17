@@ -39,6 +39,14 @@ _PUBLIC_STATUS = {
     SubmissionStatus.FAILED: "failed",
 }
 
+# Student-facing string. The enum value stays on the report; this text is Russian.
+_ERROR_KIND_RU = {
+    ErrorKind.METHOD: "Ошибка: метод.",
+    ErrorKind.FORMULA: "Ошибка: формула.",
+    ErrorKind.ARITHMETIC: "Ошибка: арифметика.",
+    ErrorKind.ECONOMIC_CONCLUSION: "Ошибка: экономический вывод.",
+}
+
 
 def _public_status(value: SubmissionStatus) -> str:
     return _PUBLIC_STATUS[value]
@@ -65,8 +73,9 @@ def _feedback_text(report: FinalReport | None) -> str | None:
         parts: list[str] = []
         if item.what_is_right.strip():
             parts.append(item.what_is_right.strip())
-        if item.error_kind is not ErrorKind.NONE:
-            parts.append(item.error_kind.value)
+        kind = _ERROR_KIND_RU.get(item.error_kind)
+        if kind:
+            parts.append(kind)
         if item.where.strip():
             parts.append(item.where.strip())
         if item.review_topic.strip():

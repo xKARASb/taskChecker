@@ -366,6 +366,45 @@ def test_grading_exceptions_do_not_fail_the_request(
     assert manual_view.json()["criteria"] is None
 
 
+def test_student_feedback_names_the_error_in_russian() -> None:
+    from app.api.submissions import _feedback_text
+    from app.grading.contracts import (
+        CriterionBreakdown,
+        ErrorKind,
+        FeedbackItem,
+        FinalReport,
+        StepStatus,
+    )
+
+    report = FinalReport(
+        breakdown=[
+            CriterionBreakdown(
+                checkpoint_id="mc",
+                title="MC",
+                score=0,
+                max_score=1,
+                status=StepStatus.INCORRECT,
+            )
+        ],
+        final_score=0,
+        max_score=1,
+        feedback=[
+            FeedbackItem(
+                checkpoint_id="mc",
+                what_is_right="Число найдено.",
+                error_kind=ErrorKind.FORMULA,
+                where="Формула MC неверна.",
+                review_topic="Производная издержек.",
+            )
+        ],
+    )
+    text = _feedback_text(report)
+    assert text == (
+        "Число найдено. Ошибка: формула. Формула MC неверна. Производная издержек."
+    )
+    assert "formula" not in text
+
+
 def test_unknown_share_and_blank_submission_are_rejected(
     api: tuple[TestClient, sessionmaker[Session]],
 ) -> None:
