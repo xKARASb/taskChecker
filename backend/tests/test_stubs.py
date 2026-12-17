@@ -15,7 +15,6 @@ from app.grading.contracts import (
     TaskGradingInput,
 )
 from app.grading.deterministic import grade_deterministic
-from app.grading.logic_grader import grade_logic
 from app.grading.normalizer import normalize_submission
 from app.grading.pipeline import run_pipeline
 from app.grading.rubric_builder import build_rubric
@@ -70,14 +69,6 @@ async def test_stage_stubs_are_not_implemented() -> None:
             tolerance_abs=0.01,
             tolerance_rel=0.01,
             ecf_policy=ECFPolicy.FULL_SCORE,
-        )
-    with pytest.raises(NotImplementedError):
-        await grade_logic(
-            provider=provider,
-            student_text="ответ",
-            rubric=rubric,
-            normalized=normalized,
-            model="strong",
         )
     with pytest.raises(NotImplementedError):
         await arbitrate(
