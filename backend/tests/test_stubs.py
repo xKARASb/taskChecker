@@ -1,14 +1,10 @@
 from uuid import uuid4
 
 import pytest
-from app.grading.arbiter import arbitrate
 from app.grading.contracts import (
     Checkpoint,
     CheckpointType,
-    DeterministicResult,
     ExpectedValue,
-    GradingMode,
-    LogicGrade,
     Rubric,
     TaskGradingInput,
 )
@@ -47,15 +43,6 @@ async def test_stage_stubs_are_not_implemented() -> None:
     with pytest.raises(NotImplementedError):
         await normalize_submission(
             provider=provider, student_text="ответ", rubric=rubric, model="fast"
-        )
-    with pytest.raises(NotImplementedError):
-        await arbitrate(
-            provider=provider,
-            rubric=rubric,
-            deterministic=DeterministicResult(checkpoints=[]),
-            logic=LogicGrade(points=[]),
-            grading_mode=GradingMode.PRACTICE,
-            model="strong",
         )
     with pytest.raises(NotImplementedError):
         await run_pipeline(provider=provider, task=task, submission_text="ответ")
