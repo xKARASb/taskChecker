@@ -31,6 +31,8 @@ Shapes match the API section of `docs/ARCHITECTURE.md`. JSON, not form-urlencode
 | List / create | `listTasks`, `createTask` | `GET` / `POST /api/tasks` |
 | One task | `getTask`, `updateTask`, `deleteTask` | `GET` / `PATCH` / `DELETE /api/tasks/{task_id}` |
 | Share link | `getPublicTask` | `GET /public/tasks/{share_token}` |
+| Submit solution | `createSubmission` | `POST /public/tasks/{share_token}/submissions` |
+| Submission status | `getSubmission` | `GET /public/submissions/{id}?access_token=` |
 
 `POST /api/auth/register` body: `email`, `password` (8–128), `name`. `201`:
 
@@ -48,7 +50,9 @@ Shapes match the API section of `docs/ARCHITECTURE.md`. JSON, not form-urlencode
 
 Teacher task JSON: `id`, `title`, `text`, `reference_solution`, `max_score`, `guidelines`, `version`, `share_token`, `grading_mode` (`practice` \| `exam`), `tolerance_abs`, `tolerance_rel`, `ecf_policy` (`full_score` \| `zero`), `score_decimals`, `created_at`, `updated_at`. Public task JSON is only `id`, `title`, `text`, `max_score`, `grading_mode`, `share_token`.
 
-The login form maps `401` to «Неверная почта или пароль» and register maps `409` to «Преподаватель с такой почтой уже зарегистрирован». The client also rejects passwords outside 8–128 characters before the request. Task pages are still placeholders; `src/api/tasks.ts` is what will call these routes.
+The login form maps `401` to «Неверная почта или пароль» and register maps `409` to «Преподаватель с такой почтой уже зарегистрирован». The client also rejects passwords outside 8–128 characters before the request. Teacher task pages are still placeholders.
+
+`POST /public/tasks/{share_token}/submissions` body: `student_name`, `text`. `202`: `{id, access_token, status: "queued"}`. `GET /public/submissions/{id}?access_token=` returns `{id, status, score, max_score, feedback, criteria}`. `status` is `queued`, `processing`, `done`, `needs_manual_review`, or `failed`. `criteria` is `[{title, score, max_score, status}]` or `null`. Both calls use `auth: false` and `root: true`. The student page stores only `{id, access_token}` in `localStorage` under `taskchecker.submission.<shareToken>` and polls every 2 seconds while the status is `queued` or `processing`.
 
 ## Routes
 
@@ -60,6 +64,6 @@ The login form maps `401` to «Неверная почта или пароль»
 | `/teacher` | teacher | Dashboard placeholder |
 | `/teacher/tasks/new` | teacher | New-task placeholder (not saved) |
 | `/teacher/tasks/:id` | teacher | Task placeholder |
-| `/t/:shareToken` | student, no account | Submission placeholder |
+| `/t/:shareToken` | student, no account | Task, solution form, score and feedback |
 
 Teacher routes wait for `GET /me` when a token is already stored, then redirect to `/login`. Guest routes redirect to `/teacher` when the session is valid.
