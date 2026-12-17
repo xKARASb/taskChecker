@@ -15,7 +15,9 @@ docker compose up --build
 - UI: http://localhost:5173
 - Postgres: localhost:5432 (`taskchecker` / `taskchecker`)
 
-Put the GigaChat authorization key in `GIGACHAT_CREDENTIALS`. Tests and CI use `MockLLMProvider` and do not call the network.
+Put the GigaChat authorization key in `GIGACHAT_CREDENTIALS`. `create_llm_provider()` uses `GigaChatProvider` when that variable is set and `MockLLMProvider` otherwise. Tests and CI leave it empty and do not call the network. `GIGACHAT_SCOPE` defaults to `GIGACHAT_API_PERS`.
+
+`GIGACHAT_SSL_VERIFY` defaults to `app/certs/russian-trusted-root-ca.pem`, the Russian Trusted Root CA (НУЦ Минцифры) from [gu-st.ru](https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt). GigaChat's certificate chain is signed by that root, which is not in the usual public trust store. The backend image also installs the same file into the system CA store. Set the variable to `true` to verify with the default trust store plus this root, or to `false` to turn verification off.
 
 ## Tests
 
