@@ -25,6 +25,27 @@ def _numeric(checkpoint_id: str, score: float) -> Checkpoint:
     )
 
 
+def test_alternative_formulas_are_optional_on_a_stored_rubric() -> None:
+    checkpoint = Checkpoint.model_validate(
+        {
+            "id": "tc",
+            "title": "Общие издержки",
+            "type": "numeric",
+            "max_score": 1,
+            "expected_values": [{"quantity": "TC", "value": 90, "unit": "руб."}],
+        }
+    )
+    assert checkpoint.alternative_formulas == []
+    rubric = Rubric(
+        max_score=1,
+        checkpoints=[
+            checkpoint.model_copy(update={"alternative_formulas": ["TC = FC + VC"]}),
+        ],
+    )
+    restored = Rubric.model_validate(rubric.model_dump(mode="json"))
+    assert restored.checkpoints[0].alternative_formulas == ["TC = FC + VC"]
+
+
 def test_rubric_accepts_a_hybrid_chain() -> None:
     rubric = Rubric(
         max_score=5,

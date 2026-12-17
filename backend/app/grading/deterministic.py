@@ -15,12 +15,23 @@ the tolerance check. A normalized value that was already rescaled
 canonical, so a finished normalizer is not converted twice.
 
 Formula compare is sympy equivalence of the student expression and
-``expected_formula`` after economics notation is aligned, not a raw string
-match. Parsing builds sympy nodes directly and never calls ``eval``.
+``expected_formula`` or any ``alternative_formulas`` entry, after economics
+notation is aligned, not a raw string match. Parsing builds sympy nodes
+directly and never calls ``eval``.
+
+``numeric_formula_policy=award_value`` (the default): when every expected
+value of a checkpoint is reached, that checkpoint keeps its full deterministic
+score even if the written formula is not the expected form. A missing extracted
+number can be read from a student equation that evaluates to it (``AC = AFC +
+AVC`` with those values present, or ``E_d = -0.5``). ``require_formula`` keeps
+the older blend, where a checked formula is one more part that can lower the
+score. Formula-only checkpoints still need a matching formula under both
+policies. An explicit extracted number is never replaced by a formula.
 
 Error carried forward: walk checkpoints in rubric order. If a dependency is
-numerically wrong, but this step's value is what the expected formula yields
-from the student's own intermediate values, set ``method_correct=True``,
+numerically wrong, but this step's value is what the expected formula or a
+listed alternative yields from the student's own intermediate values, set
+``method_correct=True``,
 ``numeric_correct=False``, ``status=methodologically_correct`` (the ECF
 outcome), and ``cascade_from`` to those dependency ids. ``ecf_policy=full_score``
 awards ``deterministic_points``. ``ecf_policy=zero`` awards 0. Do not award
@@ -61,6 +72,7 @@ from app.grading.contracts import (
     ExtractedFormula,
     ExtractedNumber,
     NormalizedSubmission,
+    NumericFormulaPolicy,
     Rubric,
     StepStatus,
     deterministic_points,
@@ -228,6 +240,7 @@ def grade_deterministic(
     tolerance_abs: float | None,
     tolerance_rel: float | None,
     ecf_policy: ECFPolicy,
+    numeric_formula_policy: NumericFormulaPolicy = NumericFormulaPolicy.AWARD_VALUE,
 ) -> DeterministicResult:
     """Score numeric and formula checkpoints, including cascade credit."""
 
@@ -249,6 +262,7 @@ def grade_deterministic(
                 tolerance_abs=tolerance_abs,
                 tolerance_rel=tolerance_rel,
                 ecf_policy=ecf_policy,
+                numeric_formula_policy=numeric_formula_policy,
             )
         rows.append(row)
         by_id[checkpoint.id] = row
@@ -293,17 +307,30 @@ def _grade_checkpoint(
     tolerance_abs: float | None,
     tolerance_rel: float | None,
     ecf_policy: ECFPolicy,
+    numeric_formula_policy: NumericFormulaPolicy,
 ) -> CheckpointDeterministicResult:
     points = deterministic_points(checkpoint)
     abs_tol, rel_tol = _tolerances(checkpoint, tolerance_abs, tolerance_rel)
-    measurements = _measurements(checkpoint, normalized.numbers, abs_tol, rel_tol)
+    measurements = _measurements(
+        checkpoint,
+        normalized.numbers,
+        normalized.formulas,
+        student_values,
+        abs_tol,
+        rel_tol,
+        numeric_formula_policy,
+    )
     for item in measurements:
         if item.student is not None:
             student_values[quantity_key(item.quantity)] = item.student
 
     formula_ok, formula_checked = _formula_matches(checkpoint, normalized.formulas)
+    values_reached = bool(measurements) and all(item.matches_reference for item in measurements)
     checks: list[bool] = [item.matches_reference for item in measurements]
-    if formula_checked:
+    formula_lowers_score = formula_checked and not (
+        numeric_formula_policy is NumericFormulaPolicy.AWARD_VALUE and values_reached
+    )
+    if formula_lowers_score:
         checks.append(bool(formula_ok))
 
     dep_wrong = [
@@ -398,19 +425,34 @@ def _missing(quantity: str) -> _Measurement:
 def _measurements(
     checkpoint: Checkpoint,
     numbers: list[ExtractedNumber],
+    formulas: list[ExtractedFormula],
+    student_values: dict[str, float],
     abs_tol: float | None,
     rel_tol: float | None,
+    numeric_formula_policy: NumericFormulaPolicy,
 ) -> list[_Measurement]:
     found: list[_Measurement] = []
+    known = dict(student_values)
     for expected in checkpoint.expected_values:
         number = _find_number(checkpoint, expected, numbers)
+        student: float | None
         if number is None:
-            found.append(_missing(expected.quantity))
-            continue
-        student = _in_expected_unit(number, expected)
+            student = None
+        else:
+            student = _in_expected_unit(number, expected)
+        if student is None and numeric_formula_policy is NumericFormulaPolicy.AWARD_VALUE:
+            student = _value_from_formulas(
+                checkpoint,
+                expected,
+                formulas,
+                known,
+                abs_tol,
+                rel_tol,
+            )
         if student is None:
             found.append(_missing(expected.quantity))
             continue
+        known[quantity_key(expected.quantity)] = student
         found.append(
             _Measurement(
                 expected.quantity,
@@ -422,6 +464,45 @@ def _measurements(
     return found
 
 
+def _value_from_formulas(
+    checkpoint: Checkpoint,
+    expected: ExpectedValue,
+    formulas: list[ExtractedFormula],
+    student_values: dict[str, float],
+    abs_tol: float | None,
+    rel_tol: float | None,
+) -> float | None:
+    """Read a missing number from a student equation that assigns that quantity.
+
+    An explicit extracted number is never overwritten. The expected formula is
+    not substituted in the student's place: only an expression they wrote.
+    """
+
+    key = quantity_key(expected.quantity)
+    target = Symbol(key)
+    tagged = [item for item in formulas if item.checkpoint_id == checkpoint.id]
+    pool = tagged or [item for item in formulas if item.checkpoint_id is None]
+    reached: list[float] = []
+    for item in pool:
+        try:
+            parsed = _parse_formula(item.expression)
+        except _FormulaError:
+            continue
+        # A bare expression is not an assignment of this quantity. Otherwise
+        # "22.5" would fill every missing checkpoint.
+        if not parsed.is_equation or target not in parsed.expr.free_symbols:
+            continue
+        predicted = _predictions(item.expression, student_values, [key])
+        for value in predicted.get(key, []):
+            reached.append(value)
+    if not reached:
+        return None
+    for value in reached:
+        if _within(value, expected.value, abs_tol, rel_tol):
+            return value
+    return reached[-1]
+
+
 def _error_carried_forward(
     checkpoint: Checkpoint,
     measurements: list[_Measurement],
@@ -431,15 +512,29 @@ def _error_carried_forward(
     abs_tol: float | None,
     rel_tol: float | None,
 ) -> bool:
-    if not measurements or not dep_wrong or checkpoint.expected_formula is None:
+    if not measurements or not dep_wrong or not _accepted_formulas(checkpoint):
         return False
     if all(item.matches_reference for item in measurements):
         return False
     targets = [quantity_key(item.quantity) for item in measurements]
-    predicted = _predictions(checkpoint.expected_formula, student_values, targets)
+    return any(
+        _predictions_match(measurements, formula, student_values, targets, abs_tol, rel_tol)
+        for formula in _accepted_formulas(checkpoint)
+    )
+
+
+def _predictions_match(
+    measurements: list[_Measurement],
+    formula: str,
+    student_values: dict[str, float],
+    targets: list[str],
+    abs_tol: float | None,
+    rel_tol: float | None,
+) -> bool:
+    predicted = _predictions(formula, student_values, targets)
     if not predicted:
         return False
-    consistent: list[_Measurement] = []
+    saw_carried = False
     for item in measurements:
         if item.student is None:
             return False
@@ -450,15 +545,9 @@ def _error_carried_forward(
         )
         if not item.matches_reference and not matches_prediction:
             return False
-        consistent.append(
-            _Measurement(
-                item.quantity,
-                item.student,
-                item.matches_reference,
-                matches_prediction,
-            )
-        )
-    return any(item.matches_prediction and not item.matches_reference for item in consistent)
+        if matches_prediction and not item.matches_reference:
+            saw_carried = True
+    return saw_carried
 
 
 def _numeric_correct(measurements: list[_Measurement]) -> bool | None:
@@ -615,14 +704,12 @@ def _formula_matches(
     fail the formula check when the student gave nothing equivalent.
     """
 
-    expected = checkpoint.expected_formula
-    if expected is None or expected.strip() == "":
+    accepted = _parsed_accepted(checkpoint)
+    if accepted is None:
         return None, False
-    try:
-        expected_parsed = _parse_formula(expected)
-    except _FormulaError:
+    expected_parsed, expected_names = accepted
+    if not expected_parsed:
         return None, False
-    expected_names = {str(sym) for sym in expected_parsed.expr.free_symbols}
     quantity_names = {quantity_key(item.quantity) for item in checkpoint.expected_values}
     tagged = [item for item in formulas if item.checkpoint_id == checkpoint.id]
     pool = tagged or [item for item in formulas if item.checkpoint_id is None]
@@ -638,13 +725,60 @@ def _formula_matches(
         if not tagged and not (names & expected_names or names & quantity_names):
             continue
         considered = True
-        if _equivalent(parsed, expected_parsed):
+        if any(_equivalent(parsed, expected) for expected in expected_parsed):
             return True, True
     if checkpoint.type is CheckpointType.NUMERIC and not tagged:
         return None, False
     if considered or checkpoint.type is not CheckpointType.NUMERIC:
         return False, True
     return None, False
+
+
+def _accepted_formulas(checkpoint: Checkpoint) -> list[str]:
+    """``expected_formula`` plus listed alternatives, blanks and duplicates removed."""
+
+    seen: set[str] = set()
+    formulas: list[str] = []
+    candidates: list[str] = []
+    if checkpoint.expected_formula and checkpoint.expected_formula.strip():
+        candidates.append(checkpoint.expected_formula.strip())
+    for item in checkpoint.alternative_formulas:
+        if item and item.strip():
+            candidates.append(item.strip())
+    for formula in candidates:
+        if formula in seen:
+            continue
+        seen.add(formula)
+        formulas.append(formula)
+    return formulas
+
+
+def _parsed_accepted(
+    checkpoint: Checkpoint,
+) -> tuple[list[_ParsedFormula], set[str]] | None:
+    """Parsed accepted formulas.
+
+    ``None`` when ``expected_formula`` itself cannot be parsed, so a formula
+    checkpoint still goes to manual review instead of being graded on a
+    leftover alternative. Alternatives that do not parse are skipped.
+    """
+
+    primary = checkpoint.expected_formula
+    if primary is not None and primary.strip():
+        try:
+            _parse_formula(primary)
+        except _FormulaError:
+            return None
+    parsed: list[_ParsedFormula] = []
+    names: set[str] = set()
+    for formula in _accepted_formulas(checkpoint):
+        try:
+            item = _parse_formula(formula)
+        except _FormulaError:
+            continue
+        parsed.append(item)
+        names.update(str(sym) for sym in item.expr.free_symbols)
+    return parsed, names
 
 
 def _predictions(

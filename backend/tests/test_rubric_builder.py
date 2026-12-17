@@ -222,6 +222,43 @@ async def test_self_dependency_needs_manual_review() -> None:
 
 
 @pytest.mark.asyncio
+async def test_alternative_formulas_are_kept_and_the_prompt_names_them() -> None:
+    payload = json.loads(_payload())
+    payload["checkpoints"][1]["alternative_formulas"] = [
+        " MC = dVC/dQ ",
+        "MC = dTC/dQ",
+        "MC = dVC/dQ",
+        "",
+    ]
+    result, provider = await _build(script=[json.dumps(payload, ensure_ascii=False)])
+
+    assert result.rubric is not None
+    assert result.rubric.checkpoints[1].alternative_formulas == ["MC = dVC/dQ"]
+    assert result.rubric.checkpoints[0].alternative_formulas == []
+    system = provider.calls[0].messages[0].content
+    schema = json.dumps(provider.calls[0].json_schema)
+    assert "alternative_formulas" in system
+    assert "AC = AFC + AVC" in system
+    assert "E_d = (dQ/Q)/(dP/P)" in system
+    assert "alternative_formulas" in schema
+
+
+@pytest.mark.asyncio
+async def test_unparseable_alternative_formula_needs_manual_review() -> None:
+    payload = json.loads(_payload())
+    payload["checkpoints"][1]["alternative_formulas"] = ["Eq(MC, Derivative(TC, Q))"]
+    raw = json.dumps(payload, ensure_ascii=False)
+    result, provider = await _build(script=[raw, raw])
+
+    assert result.rubric is None
+    assert result.needs_manual_review is True
+    assert result.error is not None
+    assert "alternative_formulas" in result.error
+    assert "sympy-parsable" in result.error
+    assert len(provider.calls) == 2
+
+
+@pytest.mark.asyncio
 async def test_formula_must_parse_as_sympy() -> None:
     bad = json.loads(
         _payload(

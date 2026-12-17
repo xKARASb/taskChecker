@@ -49,8 +49,9 @@ _RUBRIC_SYSTEM_PROMPT = "\n".join(
         "Один checkpoint — одна величина, одна формула или одно экономическое утверждение.",
         "",
         "type:",
-        "- numeric: a computed number. Fill expected_values. No expected_formula that",
-        "  carries points. logic_max_score must be omitted or 0.",
+        "- numeric: a computed number. Fill expected_values. expected_formula does not",
+        "  by itself carry points: a reached value still scores. logic_max_score must",
+        "  be omitted or 0.",
         "- formula: an algebraic relation. Set expected_formula. No logic points.",
         "- economic_logic: interpretation, causality, curve-shift direction, or a verbal",
         "  conclusion. Fill rubric_criteria. deterministic_max_score must be omitted or 0.",
@@ -82,6 +83,16 @@ _RUBRIC_SYSTEM_PROMPT = "\n".join(
         "Use LHS = RHS or a bare expression. Write a derivative as dTC/dQ, not",
         "Derivative(...) and not LaTeX. Examples: TC = 100 + 5*Q, MC = dTC/dQ,",
         "MR = dTR/dQ, E_d = dQ/dP * P/Q. No Eq(...), no prose. Формула без LaTeX.",
+        "",
+        "alternative_formulas: other accepted equations for the same checkpoint.",
+        "Each one must parse like expected_formula. List a method the reference",
+        "solution or the teacher guidelines treat as the same step, even when the",
+        "symbols are not the same. Examples: AC = TC/Q with AC = AFC + AVC;",
+        "E_d = (dQ/dP)*(P/Q) with E_d = (dQ/Q)/(dP/P); NPV = -I + PV1 + PV2 with",
+        "the annuity factor NPV = -I + C*(1/(1+r) + 1/(1+r)**2). Do not repeat",
+        "expected_formula. Use an empty list when there is only one method.",
+        "No prose and no LaTeX. Альтернативные формулы — другие допустимые записи",
+        "того же шага, а не черновик решения студента.",
         "",
         "rubric_criteria: short checkable statements for the logic points.",
         "common_mistakes: typical slips (forgot FC, treated MC as AC, wrong demand shift,",
@@ -280,13 +291,18 @@ def _has_cycle(start: str, checkpoints: list[Checkpoint]) -> bool:
 
 def _formula_error(checkpoints: list[Checkpoint]) -> str | None:
     for checkpoint in checkpoints:
+        texts: list[tuple[str, str]] = []
         formula = checkpoint.expected_formula
-        if formula is None or formula.strip() == "":
-            continue
-        try:
-            _parse_formula(formula)
-        except _FormulaError as exc:
-            return f"{checkpoint.id}: expected_formula is not sympy-parsable ({exc})"
+        if formula is not None and formula.strip():
+            texts.append(("expected_formula", formula))
+        for alternative in checkpoint.alternative_formulas:
+            if alternative.strip():
+                texts.append(("alternative_formulas", alternative))
+        for label, text in texts:
+            try:
+                _parse_formula(text)
+            except _FormulaError as exc:
+                return f"{checkpoint.id}: {label} is not sympy-parsable ({exc})"
     return None
 
 
@@ -330,6 +346,10 @@ def _with_max(checkpoint: Checkpoint, new_max: float) -> Checkpoint:
     data = checkpoint.model_dump()
     data["max_score"] = float(new_max)
     data["depends_on"] = _clean_labels(checkpoint.depends_on)
+    data["alternative_formulas"] = _clean_formulas(
+        checkpoint.expected_formula,
+        checkpoint.alternative_formulas,
+    )
     if checkpoint.type is CheckpointType.HYBRID:
         deterministic, logic = _hybrid_parts(checkpoint, new_max)
         data["deterministic_max_score"] = deterministic
@@ -358,6 +378,19 @@ def _hybrid_parts(checkpoint: Checkpoint, new_max: float) -> tuple[float, float]
         deterministic = 0.0
     deterministic = min(max(deterministic, 0.0), new_max)
     return deterministic, new_max - deterministic
+
+
+def _clean_formulas(expected: str | None, alternatives: list[str]) -> list[str]:
+    expected_text = expected.strip() if isinstance(expected, str) else ""
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for formula in alternatives:
+        text = formula.strip()
+        if text == "" or text == expected_text or text in seen:
+            continue
+        seen.add(text)
+        cleaned.append(text)
+    return cleaned
 
 
 def _clean_labels(labels: list[str]) -> list[str]:

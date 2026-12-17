@@ -1,5 +1,8 @@
 """Economics examples for stage 3A: elasticity, MR = MC, and market equilibrium."""
 
+import json
+from pathlib import Path
+
 from app.grading.contracts import (
     Checkpoint,
     CheckpointType,
@@ -8,6 +11,7 @@ from app.grading.contracts import (
     ExtractedFormula,
     ExtractedNumber,
     NormalizedSubmission,
+    NumericFormulaPolicy,
     Rubric,
     StepStatus,
 )
@@ -106,6 +110,7 @@ def _grade(
     tolerance_abs: float | None = None,
     tolerance_rel: float | None = None,
     ecf_policy: ECFPolicy = FULL,
+    numeric_formula_policy: NumericFormulaPolicy = NumericFormulaPolicy.AWARD_VALUE,
 ):
     return grade_deterministic(
         rubric=rubric,
@@ -113,6 +118,7 @@ def _grade(
         tolerance_abs=tolerance_abs,
         tolerance_rel=tolerance_rel,
         ecf_policy=ecf_policy,
+        numeric_formula_policy=numeric_formula_policy,
     )
 
 
@@ -626,6 +632,329 @@ def test_follow_on_value_that_does_not_fit_the_formula_is_incorrect() -> None:
     assert profit.score == 0
     assert profit.cascade_from == []
     assert profit.method_correct is False
+
+
+def test_listed_alternative_scores_when_the_symbols_differ() -> None:
+    rubric = _rubric(
+        Checkpoint(
+            id="ac_formula",
+            title="средние издержки",
+            type=CheckpointType.FORMULA,
+            max_score=1,
+            expected_formula="AC = TC/Q",
+            alternative_formulas=["AC = AFC + AVC"],
+        )
+    )
+    accepted = _grade(
+        rubric,
+        formulas=[ExtractedFormula(expression="AVC + AFC = AC")],
+    )
+    assert accepted.checkpoints[0].status is StepStatus.CORRECT
+    assert accepted.checkpoints[0].formula_correct is True
+
+    rejected = _grade(
+        rubric,
+        formulas=[ExtractedFormula(expression="AC = TC - Q")],
+    )
+    assert rejected.checkpoints[0].status is StepStatus.INCORRECT
+    assert rejected.checkpoints[0].formula_correct is False
+    assert rejected.checkpoints[0].score == 0
+
+
+def test_right_value_keeps_its_points_when_the_formula_form_differs() -> None:
+    rubric = _rubric(
+        _numeric("ac", "AC", 22.5, score=2, unit="руб.", formula="AC = TC/4"),
+    )
+    awarded = _grade(
+        rubric,
+        [_number("AC", 22.5, unit="руб.", checkpoint_id="ac")],
+        [ExtractedFormula(checkpoint_id="ac", expression="AC = AFC + AVC")],
+    )
+    row = awarded.checkpoints[0]
+    assert row.status is StepStatus.CORRECT
+    assert row.score == 2
+    assert row.numeric_correct is True
+    assert row.formula_correct is False
+
+    listed = rubric.checkpoints[0].model_copy(
+        update={"alternative_formulas": ["AC = AFC + AVC"]}
+    )
+    recognized = _grade(
+        _rubric(listed),
+        [_number("AC", 22.5, unit="руб.", checkpoint_id="ac")],
+        [ExtractedFormula(checkpoint_id="ac", expression="AC = AFC + AVC")],
+    )
+    assert recognized.checkpoints[0].formula_correct is True
+    assert recognized.checkpoints[0].score == 2
+
+    coupled = _grade(
+        rubric,
+        [_number("AC", 22.5, unit="руб.", checkpoint_id="ac")],
+        [ExtractedFormula(checkpoint_id="ac", expression="AC = AFC + AVC")],
+        numeric_formula_policy=NumericFormulaPolicy.REQUIRE_FORMULA,
+    )
+    assert coupled.checkpoints[0].status is StepStatus.PARTIAL
+    assert coupled.checkpoints[0].score == 1
+    assert coupled.checkpoints[0].numeric_correct is True
+
+
+def test_missing_number_is_read_from_the_student_equation() -> None:
+    rubric = _rubric(
+        _numeric("ed", "E_d", -0.5, score=2, unit="доля", formula="E_d = dQdP * 20 / Q"),
+    )
+    result = _grade(
+        rubric,
+        formulas=[ExtractedFormula(checkpoint_id="ed", expression="E_d = -0.5")],
+    )
+    row = result.checkpoints[0]
+    assert row.status is StepStatus.CORRECT
+    assert row.score == 2
+    assert row.numeric_correct is True
+
+    costs = _rubric(_numeric("ac", "AC", 22.5, score=2, unit="руб.", formula="AC = TC/4"))
+    from_parts = _grade(
+        costs,
+        [
+            _number("AFC", 12.5, unit="руб."),
+            _number("AVC", 10, unit="руб."),
+        ],
+        [ExtractedFormula(checkpoint_id="ac", expression="AC = AFC + AVC")],
+    )
+    assert from_parts.checkpoints[0].status is StepStatus.CORRECT
+    assert from_parts.checkpoints[0].score == 2
+
+    withheld = _grade(
+        costs,
+        [
+            _number("AFC", 12.5, unit="руб."),
+            _number("AVC", 10, unit="руб."),
+        ],
+        [ExtractedFormula(checkpoint_id="ac", expression="AC = AFC + AVC")],
+        numeric_formula_policy=NumericFormulaPolicy.REQUIRE_FORMULA,
+    )
+    assert withheld.checkpoints[0].status is StepStatus.INCORRECT
+    assert withheld.checkpoints[0].score == 0
+
+
+def test_explicit_wrong_number_is_not_replaced_by_a_formula() -> None:
+    rubric = _rubric(_numeric("ac", "AC", 22.5, score=2, unit="руб.", formula="AC = TC/Q"))
+    result = _grade(
+        rubric,
+        [
+            _number("AFC", 12.5, unit="руб."),
+            _number("AVC", 10, unit="руб."),
+            _number("AC", 30, unit="руб.", checkpoint_id="ac"),
+        ],
+        [ExtractedFormula(checkpoint_id="ac", expression="AC = AFC + AVC")],
+    )
+    row = result.checkpoints[0]
+    assert row.numeric_correct is False
+    assert row.score == 0
+    assert row.status is StepStatus.INCORRECT
+
+
+def test_ecf_follows_a_listed_alternative_method() -> None:
+    rubric = _rubric(
+        _numeric("tc", "TC", 90, score=2, unit="руб."),
+        Checkpoint(
+            id="ac",
+            title="средние издержки",
+            type=CheckpointType.NUMERIC,
+            max_score=2,
+            depends_on=["tc"],
+            expected_values=[ExpectedValue(quantity="AC", value=22.5, unit="руб.")],
+            expected_formula="AC = TC/4",
+            alternative_formulas=["AC = AFC + AVC"],
+        ),
+    )
+    # TC/4 would be 25. The student used AFC + AVC = 20 instead.
+    result = _grade(
+        rubric,
+        [
+            _number("TC", 100, unit="руб."),
+            _number("AFC", 12, unit="руб."),
+            _number("AVC", 8, unit="руб."),
+            _number("AC", 20, unit="руб."),
+        ],
+    )
+    ac = result.checkpoints[1]
+    assert result.checkpoints[0].status is StepStatus.INCORRECT
+    assert ac.status is StepStatus.METHODOLOGICALLY_CORRECT
+    assert ac.method_correct is True
+    assert ac.numeric_correct is False
+    assert ac.cascade_from == ["tc"]
+    assert ac.score == 2
+
+    zeroed = _grade(
+        rubric,
+        [
+            _number("TC", 100, unit="руб."),
+            _number("AFC", 12, unit="руб."),
+            _number("AVC", 8, unit="руб."),
+            _number("AC", 20, unit="руб."),
+        ],
+        ecf_policy=ZERO,
+    )
+    assert zeroed.checkpoints[1].status is StepStatus.METHODOLOGICALLY_CORRECT
+    assert zeroed.checkpoints[1].score == 0
+
+
+def _economics_case(name: str) -> dict:
+    path = Path(__file__).resolve().parent / "fixtures" / "economics" / name
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _case_submission(case: dict, submission_id: str) -> dict:
+    return next(item for item in case["submissions"] if item["id"] == submission_id)
+
+
+def test_economics_fixture_alternatives_keep_the_numeric_score() -> None:
+    costs = _economics_case("costs.json")
+    afc = _case_submission(costs, "afc_plus_avc")
+    costs_rubric = Rubric.model_validate(costs["rubric"])
+    ac = costs_rubric.checkpoints[1].model_copy(
+        update={"alternative_formulas": ["AC = AFC + AVC", "AC = TC/Q"]}
+    )
+    costs_rubric.checkpoints[1] = ac
+    afc_normalized = NormalizedSubmission.model_validate(afc["normalized"])
+    afc_normalized.formulas.append(
+        ExtractedFormula(checkpoint_id="ac", expression="AC = AFC + AVC")
+    )
+    afc_normalized.formulas.append(
+        ExtractedFormula(checkpoint_id="mc", expression="MC = dVC/dQ")
+    )
+    graded = grade_deterministic(
+        rubric=costs_rubric,
+        normalized=afc_normalized,
+        tolerance_abs=costs["tolerance_abs"],
+        tolerance_rel=costs["tolerance_rel"],
+        ecf_policy=ECFPolicy(costs["ecf_policy"]),
+    )
+    by_id = {row.checkpoint_id: row for row in graded.checkpoints}
+    assert by_id["tc"].status is StepStatus.CORRECT
+    assert by_id["tc"].score == 2
+    assert by_id["ac"].status is StepStatus.CORRECT
+    assert by_id["ac"].score == 2
+    assert by_id["ac"].formula_correct is True
+    assert by_id["mc"].status is StepStatus.CORRECT
+    assert by_id["mc"].score == 2
+    assert by_id["split"].status is StepStatus.CORRECT
+
+    without_ac_number = afc_normalized.model_copy(deep=True)
+    without_ac_number.numbers = [
+        number for number in without_ac_number.numbers if number.quantity != "AC"
+    ]
+    without_ac_number.numbers.extend(
+        [
+            _number("AFC", 12.5, unit="руб."),
+            _number("AVC", 10, unit="руб."),
+        ]
+    )
+    recovered = grade_deterministic(
+        rubric=costs_rubric,
+        normalized=without_ac_number,
+        tolerance_abs=costs["tolerance_abs"],
+        tolerance_rel=costs["tolerance_rel"],
+        ecf_policy=ECFPolicy(costs["ecf_policy"]),
+    )
+    recovered_ac = next(row for row in recovered.checkpoints if row.checkpoint_id == "ac")
+    assert recovered_ac.status is StepStatus.CORRECT
+    assert recovered_ac.score == 2
+
+    elasticity = _economics_case("elasticity.json")
+    percent = _case_submission(elasticity, "percent_method")
+    elasticity_rubric = Rubric.model_validate(elasticity["rubric"])
+    ed = elasticity_rubric.checkpoints[2].model_copy(
+        update={"alternative_formulas": ["E_d = (dQ/Q)/(dP/P)", "E_d = (dQ/dP)*(P/Q)"]}
+    )
+    elasticity_rubric.checkpoints[2] = ed
+    percent_normalized = NormalizedSubmission.model_validate(percent["normalized"])
+    percent_normalized.formulas.append(
+        ExtractedFormula(checkpoint_id="ed", expression="E_d = (dQ/Q)/(dP/P)")
+    )
+    percent_grade = grade_deterministic(
+        rubric=elasticity_rubric,
+        normalized=percent_normalized,
+        tolerance_abs=elasticity["tolerance_abs"],
+        tolerance_rel=elasticity["tolerance_rel"],
+        ecf_policy=ECFPolicy(elasticity["ecf_policy"]),
+    )
+    ed_row = next(row for row in percent_grade.checkpoints if row.checkpoint_id == "ed")
+    definition = next(row for row in percent_grade.checkpoints if row.checkpoint_id == "definition")
+    assert ed_row.status is StepStatus.CORRECT
+    assert ed_row.score == 2
+    assert ed_row.formula_correct is True
+    assert definition.status is StepStatus.CORRECT
+    assert definition.score == 2
+
+    bare = percent_normalized.model_copy(deep=True)
+    bare.formulas = [
+        item for item in bare.formulas if item.checkpoint_id != "ed"
+    ]
+    bare.formulas.append(ExtractedFormula(checkpoint_id="ed", expression="E_d = -0.5"))
+    coupled = grade_deterministic(
+        rubric=elasticity_rubric,
+        normalized=bare,
+        tolerance_abs=elasticity["tolerance_abs"],
+        tolerance_rel=elasticity["tolerance_rel"],
+        ecf_policy=ECFPolicy(elasticity["ecf_policy"]),
+        numeric_formula_policy=NumericFormulaPolicy.REQUIRE_FORMULA,
+    )
+    coupled_ed = next(row for row in coupled.checkpoints if row.checkpoint_id == "ed")
+    assert coupled_ed.numeric_correct is True
+    assert coupled_ed.formula_correct is False
+    assert coupled_ed.status is StepStatus.PARTIAL
+    assert coupled_ed.score == 1
+
+    npv = _economics_case("npv.json")
+    annuity = _case_submission(npv, "annuity_factor")
+    npv_rubric = Rubric.model_validate(npv["rubric"])
+    npv_step = npv_rubric.checkpoints[3].model_copy(
+        update={
+            "alternative_formulas": ["NPV = -1000 + 600*(1/(1+r) + 1/(1+r)**2)"],
+        }
+    )
+    npv_rubric.checkpoints[3] = npv_step
+    annuity_normalized = NormalizedSubmission.model_validate(annuity["normalized"])
+    annuity_normalized.formulas.append(
+        ExtractedFormula(
+            checkpoint_id="npv",
+            expression="NPV = -1000 + 600*(1/(1+r) + 1/(1+r)**2)",
+        )
+    )
+    annuity_grade = grade_deterministic(
+        rubric=npv_rubric,
+        normalized=annuity_normalized,
+        tolerance_abs=npv["tolerance_abs"],
+        tolerance_rel=npv["tolerance_rel"],
+        ecf_policy=ECFPolicy(npv["ecf_policy"]),
+    )
+    npv_row = next(row for row in annuity_grade.checkpoints if row.checkpoint_id == "npv")
+    assert npv_row.status is StepStatus.CORRECT
+    assert npv_row.score == 2
+    assert npv_row.formula_correct is True
+
+    surplus = _economics_case("consumer_surplus.json")
+    integral = _case_submission(surplus, "integral")
+    surplus_rubric = Rubric.model_validate(surplus["rubric"])
+    integral_normalized = NormalizedSubmission.model_validate(integral["normalized"])
+    integral_normalized.formulas.append(
+        ExtractedFormula(
+            checkpoint_id="cs",
+            expression="CS = Integral(60 - 3*q, (q, 0, Q))",
+        )
+    )
+    integral_grade = grade_deterministic(
+        rubric=surplus_rubric,
+        normalized=integral_normalized,
+        tolerance_abs=surplus["tolerance_abs"],
+        tolerance_rel=surplus["tolerance_rel"],
+        ecf_policy=ECFPolicy(surplus["ecf_policy"]),
+    )
+    cs_row = next(row for row in integral_grade.checkpoints if row.checkpoint_id == "cs")
+    assert cs_row.status is StepStatus.CORRECT
+    assert cs_row.score == 2
+    assert cs_row.numeric_correct is True
 
 
 def test_missing_number_scores_zero_without_raising() -> None:
