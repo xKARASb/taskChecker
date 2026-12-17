@@ -6,15 +6,12 @@ from app.grading.contracts import (
     Checkpoint,
     CheckpointType,
     DeterministicResult,
-    ECFPolicy,
     ExpectedValue,
     GradingMode,
     LogicGrade,
-    NormalizedSubmission,
     Rubric,
     TaskGradingInput,
 )
-from app.grading.deterministic import grade_deterministic
 from app.grading.normalizer import normalize_submission
 from app.grading.pipeline import run_pipeline
 from app.grading.rubric_builder import build_rubric
@@ -40,7 +37,6 @@ def _rubric() -> Rubric:
 async def test_stage_stubs_are_not_implemented() -> None:
     provider = MockLLMProvider()
     rubric = _rubric()
-    normalized = NormalizedSubmission()
     task = TaskGradingInput(
         task_id=uuid4(),
         version=1,
@@ -61,14 +57,6 @@ async def test_stage_stubs_are_not_implemented() -> None:
     with pytest.raises(NotImplementedError):
         await normalize_submission(
             provider=provider, student_text="ответ", rubric=rubric, model="fast"
-        )
-    with pytest.raises(NotImplementedError):
-        grade_deterministic(
-            rubric=rubric,
-            normalized=normalized,
-            tolerance_abs=0.01,
-            tolerance_rel=0.01,
-            ecf_policy=ECFPolicy.FULL_SCORE,
         )
     with pytest.raises(NotImplementedError):
         await arbitrate(
