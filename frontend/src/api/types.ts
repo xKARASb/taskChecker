@@ -81,3 +81,119 @@ export type TaskUpdate = {
   ecf_policy?: EcfPolicy;
   score_decimals?: number;
 };
+
+/** Rubric document from `docs/ARCHITECTURE.md`. Stored, not recomputed per submission. */
+export type CheckpointType = "numeric" | "formula" | "economic_logic" | "hybrid";
+
+export type ExpectedValue = {
+  quantity: string;
+  value: number;
+  unit?: string | null;
+};
+
+export type Checkpoint = {
+  id: string;
+  title: string;
+  type: CheckpointType;
+  max_score: number;
+  depends_on: string[];
+  expected_values?: ExpectedValue[];
+  expected_formula?: string | null;
+  rubric_criteria?: string[];
+  common_mistakes?: string[];
+};
+
+export type RubricDocument = {
+  checkpoints: Checkpoint[];
+  entities?: string[];
+  max_score: number;
+};
+
+export type RubricStatus = "pending" | "ready" | "needs_manual_review" | "failed";
+
+/** `GET` and `POST .../rubric/rebuild`. Poll while `status` is `pending`. */
+export type RubricState = {
+  task_version: number;
+  status: RubricStatus;
+  rubric: RubricDocument | null;
+  error: string | null;
+};
+
+/**
+ * Grading run status from the submission contract (`queued` / `processing` / `done`)
+ * and the stored submission enum (`pending` / `grading` / `graded`).
+ */
+export type SubmissionStatus =
+  | "queued"
+  | "processing"
+  | "done"
+  | "pending"
+  | "grading"
+  | "graded"
+  | "needs_manual_review"
+  | "failed";
+
+export type SubmissionSummary = {
+  id: string;
+  student_name: string;
+  created_at: string;
+  status: SubmissionStatus | string;
+  score: number | null;
+  max_score: number;
+};
+
+export type StepStatus =
+  | "correct"
+  | "incorrect"
+  | "partial"
+  | "methodologically_correct"
+  | "skipped"
+  | "needs_manual_review";
+
+export type ErrorKind = "none" | "method" | "formula" | "arithmetic" | "economic_conclusion";
+
+/** One row of `FinalReport.breakdown`. `quote` is the evidence span when the report includes it. */
+export type CriterionBreakdown = {
+  checkpoint_id: string;
+  title: string;
+  score: number;
+  max_score: number;
+  status: StepStatus | string;
+  cascade: boolean;
+  cascade_from?: string[];
+  quote?: string | null;
+  justification?: string | null;
+};
+
+export type FeedbackItem = {
+  checkpoint_id?: string | null;
+  what_is_right?: string;
+  error_kind?: ErrorKind | string;
+  where?: string;
+  review_topic?: string;
+  quote?: string | null;
+};
+
+/** Stage 4 document stored as the grading report. */
+export type FinalReport = {
+  breakdown: CriterionBreakdown[];
+  final_score: number;
+  max_score: number;
+  feedback: FeedbackItem[];
+  needs_manual_review: boolean;
+  spoiler_included?: boolean;
+};
+
+/** `GET /api/submissions/{id}` teacher view. */
+export type SubmissionDetail = {
+  id: string;
+  student_name: string;
+  text: string;
+  status: SubmissionStatus | string;
+  created_at: string;
+  score: number | null;
+  max_score: number;
+  report: FinalReport | null;
+  feedback: string | null;
+  needs_manual_review: boolean;
+};

@@ -3,7 +3,7 @@ import styles from "./Card.module.css";
 import { cx } from "./cx";
 
 type CardProps = {
-  title?: string;
+  title?: ReactNode;
   children: ReactNode;
   className?: string;
 };

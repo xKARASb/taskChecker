@@ -7,6 +7,7 @@ import { NewTaskPage } from "./pages/NewTaskPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { StudentTaskPage } from "./pages/StudentTaskPage";
+import { SubmissionPage } from "./pages/SubmissionPage";
 import { TaskDetailPage } from "./pages/TaskDetailPage";
 import { TeacherDashboardPage } from "./pages/TeacherDashboardPage";
 
@@ -23,6 +24,7 @@ export function App() {
           <Route path="teacher" element={<TeacherDashboardPage />} />
           <Route path="teacher/tasks/new" element={<NewTaskPage />} />
           <Route path="teacher/tasks/:id" element={<TaskDetailPage />} />
+          <Route path="teacher/tasks/:id/submissions/:submissionId" element={<SubmissionPage />} />
         </Route>
         <Route path="t/:shareToken" element={<StudentTaskPage />} />
         <Route path="*" element={<NotFoundPage />} />
