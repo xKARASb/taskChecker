@@ -121,6 +121,7 @@ class Task(Base):
 
     teacher: Mapped[Teacher] = relationship(back_populates="tasks")
     rubrics: Mapped[list["Rubric"]] = relationship(back_populates="task")
+    rubric_jobs: Mapped[list["RubricJob"]] = relationship(back_populates="task")
     submissions: Mapped[list["Submission"]] = relationship(back_populates="task")
     grading_results: Mapped[list["GradingResult"]] = relationship(back_populates="task")
 
@@ -144,6 +145,52 @@ class Rubric(Base):
     )
 
     task: Mapped[Task] = relationship(back_populates="rubrics")
+
+
+class RubricJobStatus(enum.StrEnum):
+    """Build state for one task version. A ready rubric still lives on ``rubrics``."""
+
+    PENDING = "pending"
+    READY = "ready"
+    NEEDS_MANUAL_REVIEW = "needs_manual_review"
+    FAILED = "failed"
+
+
+class RubricJob(Base):
+    """Latest rubric-build outcome when ``get_or_build_rubric`` did not store a body.
+
+    Successful builds are the ``rubrics`` row. This row remembers pending, failed,
+    and needs-manual-review so the teacher API can show them. A later successful
+    build updates the status to ready.
+    """
+
+    __tablename__ = "rubric_jobs"
+    __table_args__ = (
+        UniqueConstraint("task_id", "task_version", name="uq_rubric_jobs_task_version"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("tasks.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    task_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[RubricJobStatus] = mapped_column(
+        _str_enum(RubricJobStatus, 32),
+        nullable=False,
+        default=RubricJobStatus.PENDING,
+        server_default=RubricJobStatus.PENDING.value,
+    )
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    task: Mapped[Task] = relationship(back_populates="rubric_jobs")
 
 
 class GradingResult(Base):
@@ -201,6 +248,7 @@ class Submission(Base):
         server_default=SubmissionStatus.PENDING.value,
     )
     normalized_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    access_token: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True)
     grading_result_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("grading_results.id", ondelete="SET NULL"),

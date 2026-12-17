@@ -8,7 +8,7 @@ import secrets
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -67,6 +67,7 @@ def create_task(
     body: TaskCreate,
     teacher: Annotated[Teacher, Depends(get_current_teacher)],
     db: Annotated[Session, Depends(get_db)],
+    background_tasks: BackgroundTasks,
 ) -> Task:
     """Create a task for the signed-in teacher and schedule rubric building."""
 
@@ -88,7 +89,11 @@ def create_task(
     db.add(task)
     db.commit()
     db.refresh(task)
-    schedule_rubric_build(task_id=task.id, task_version=task.version)
+    schedule_rubric_build(
+        task_id=task.id,
+        task_version=task.version,
+        background_tasks=background_tasks,
+    )
     return task
 
 
@@ -125,6 +130,7 @@ def update_task(
     body: TaskUpdate,
     teacher: Annotated[Teacher, Depends(get_current_teacher)],
     db: Annotated[Session, Depends(get_db)],
+    background_tasks: BackgroundTasks,
 ) -> Task:
     """Update a task. Grading inputs bump ``version`` and reschedule the rubric."""
 
@@ -133,7 +139,11 @@ def update_task(
     db.commit()
     db.refresh(task)
     if version_changed:
-        schedule_rubric_build(task_id=task.id, task_version=task.version)
+        schedule_rubric_build(
+            task_id=task.id,
+            task_version=task.version,
+            background_tasks=background_tasks,
+        )
     return task
 
 

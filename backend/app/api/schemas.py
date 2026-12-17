@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
-from app.grading.contracts import ECFPolicy, GradingMode
+from app.grading.contracts import ECFPolicy, GradingMode, Rubric, StepStatus
 
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 _UPDATE_REQUIRED = (
@@ -272,3 +272,73 @@ class PublicTaskOut(BaseModel):
     max_score: float
     grading_mode: GradingMode
     share_token: str
+
+
+class SubmissionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    student_name: str
+    text: str
+
+    @field_validator("student_name")
+    @classmethod
+    def name_ok(cls, value: str) -> str:
+        return _required_text(value, 200)
+
+    @field_validator("text")
+    @classmethod
+    def text_ok(cls, value: str) -> str:
+        return _required_text(value)
+
+
+class SubmissionQueued(BaseModel):
+    id: UUID
+    access_token: str
+    status: str = "queued"
+
+
+class CriterionOut(BaseModel):
+    title: str
+    score: float
+    max_score: float
+    status: StepStatus
+
+
+class StudentSubmissionOut(BaseModel):
+    """Student poll. No reference solution and no expected values."""
+
+    id: UUID
+    status: str
+    score: float | None
+    max_score: float
+    feedback: str | None
+    criteria: list[CriterionOut] | None
+
+
+class TeacherSubmissionListItem(BaseModel):
+    id: UUID
+    student_name: str
+    created_at: datetime
+    status: str
+    score: float | None
+    max_score: float
+
+
+class TeacherSubmissionOut(BaseModel):
+    id: UUID
+    student_name: str
+    text: str
+    status: str
+    created_at: datetime
+    score: float | None
+    max_score: float
+    report: dict | None
+    feedback: str | None
+    needs_manual_review: bool
+
+
+class RubricStatusOut(BaseModel):
+    task_version: int
+    status: str
+    rubric: Rubric | None
+    error: str | None

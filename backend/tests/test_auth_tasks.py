@@ -168,7 +168,8 @@ def test_create_list_and_public_view_hides_the_reference(
     client, factory = api
     calls: list[tuple[str, int]] = []
 
-    def record(*, task_id: object, task_version: int) -> None:
+    def record(*, task_id: object, task_version: int, background_tasks: object = None) -> None:
+        del background_tasks
         calls.append((str(task_id), task_version))
 
     monkeypatch.setattr("app.api.tasks.schedule_rubric_build", record)
@@ -256,8 +257,8 @@ def test_version_bumps_only_when_grading_inputs_change(
     client, _factory = api
     calls: list[int] = []
 
-    def record(*, task_id: object, task_version: int) -> None:
-        del task_id
+    def record(*, task_id: object, task_version: int, background_tasks: object = None) -> None:
+        del task_id, background_tasks
         calls.append(task_version)
 
     monkeypatch.setattr("app.api.tasks.schedule_rubric_build", record)
@@ -293,4 +294,4 @@ def test_version_bumps_only_when_grading_inputs_change(
     assert current.json()["ecf_policy"] == "zero"
     assert current.json()["tolerance_abs"] is None
     assert schedule_rubric_build.__doc__ is not None
-    assert "TODO" in schedule_rubric_build.__doc__
+    assert "get_or_build_rubric" in schedule_rubric_build.__doc__
