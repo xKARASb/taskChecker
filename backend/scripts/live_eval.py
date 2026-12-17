@@ -8,9 +8,11 @@ The script exits 0 without calling the network when ``GIGACHAT_CREDENTIALS``
 is empty. CI leaves that variable empty, so this file is not part of pytest.
 
 When the key is set, each fixture submission is graded with ``run_pipeline``
-on the hand-written rubric (the cached rubric, not a new rubric build). A
-table prints the expected final-score range next to the actual score. The
-credential is never printed.
+on the hand-written rubric (the cached rubric, not a new rubric build), one
+submission at a time. A 429 is retried with backoff. A case that is still
+rate-limited after those retries is listed separately and is not a score
+failure. A table prints the expected final-score range next to the actual
+score. The credential is never printed.
 """
 
 from __future__ import annotations
@@ -33,17 +35,18 @@ from app.grading.contracts import (  # noqa: E402
     Rubric,
     TaskGradingInput,
 )
-from app.grading.normalizer import NormalizationFailed  # noqa: E402
 from app.grading.pipeline import run_pipeline  # noqa: E402
-from app.llm import ModelRole, create_llm_provider  # noqa: E402
+from app.llm import LLMRateLimitError, ModelRole, create_llm_provider  # noqa: E402
 
 FIXTURES = BACKEND / "tests" / "fixtures" / "economics"
+_RATE_LIMIT_ATTEMPTS = 5
+_BACKOFF_SECONDS = 5.0
+_BACKOFF_CAP_SECONDS = 90.0
 
 
 def _cases() -> list[dict]:
     return [
-        json.loads(path.read_text(encoding="utf-8"))
-        for path in sorted(FIXTURES.glob("*.json"))
+        json.loads(path.read_text(encoding="utf-8")) for path in sorted(FIXTURES.glob("*.json"))
     ]
 
 
@@ -84,6 +87,42 @@ def _digest(report) -> str:
     return " ".join(parts)
 
 
+def _rate_limit_wait(exc: LLMRateLimitError, fallback: float) -> float:
+    hinted = exc.retry_after_seconds
+    if hinted is not None and hinted > 0:
+        return min(float(hinted), _BACKOFF_CAP_SECONDS)
+    return min(max(fallback, 1.0), _BACKOFF_CAP_SECONDS)
+
+
+async def _grade(provider, task, submission_text: str, label: str):
+    """Grade one submission. Retry only when the provider is rate-limited."""
+
+    delay = _BACKOFF_SECONDS
+    last_error: LLMRateLimitError | None = None
+    for attempt in range(_RATE_LIMIT_ATTEMPTS):
+        try:
+            return await run_pipeline(
+                provider=provider,
+                task=task,
+                submission_text=submission_text,
+                cache=None,
+            )
+        except LLMRateLimitError as exc:
+            last_error = exc
+            if attempt + 1 >= _RATE_LIMIT_ATTEMPTS:
+                break
+            wait = _rate_limit_wait(exc, delay)
+            print(
+                f"      {label}: rate limited, retry {attempt + 2}/{_RATE_LIMIT_ATTEMPTS} "
+                f"in {wait:.0f}s",
+                flush=True,
+            )
+            await asyncio.sleep(wait)
+            delay = min(delay * 2, _BACKOFF_CAP_SECONDS)
+    assert last_error is not None
+    raise last_error
+
+
 async def _run() -> int:
     settings = get_settings()
     secret = settings.gigachat_credentials.strip()
@@ -101,21 +140,24 @@ async def _run() -> int:
     provider = create_llm_provider(settings)
     passed = 0
     failed: list[str] = []
+    limited: list[str] = []
     try:
         for case in cases:
             prepared = _task(case)
-            for submission in case["submissions"]:
+            for index, submission in enumerate(case["submissions"]):
+                if index or case is not cases[0]:
+                    await asyncio.sleep(1.0)
                 label = f"{case['id']}/{submission['id']}"
                 span = submission["expected_final_score"]
                 expected = f"{span['min']:g}–{span['max']:g}"
                 try:
-                    result = await run_pipeline(
-                        provider=provider,
-                        task=prepared,
-                        submission_text=submission["text"],
-                        cache=None,
-                    )
-                except (NormalizationFailed, Exception) as exc:  # noqa: BLE001
+                    result = await _grade(provider, prepared, submission["text"], label)
+                except LLMRateLimitError as exc:
+                    detail = _redact(f"{type(exc).__name__}: {exc}", secret)
+                    print(f"RATE  {label:42} expected {expected:12} {detail}", flush=True)
+                    limited.append(f"{label} [{submission['kind']}] {detail}")
+                    continue
+                except Exception as exc:  # noqa: BLE001
                     detail = _redact(f"{type(exc).__name__}: {exc}", secret)
                     print(f"FAIL  {label:42} expected {expected:12} {detail}", flush=True)
                     failed.append(f"{label} [{submission['kind']}] {detail}")
@@ -141,7 +183,12 @@ async def _run() -> int:
         if client is not None:
             await client.aclose()
 
-    print(f"\n{passed}/{total} inside the expected range.")
+    scored = total - len(limited)
+    print(f"\n{passed}/{scored} inside the expected range.")
+    if limited:
+        print(f"{len(limited)} rate-limited and not scored:")
+        for item in limited:
+            print(f"  - {item}")
     if failed:
         print("Outside the range:")
         for item in failed:
