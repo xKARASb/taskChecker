@@ -561,3 +561,34 @@ async def test_fixture_assignments_survive_an_empty_model_reply() -> None:
     surplus = await _from_empty_model(_fixture("consumer_surplus.json"), "integral")
     assert _by_quantity(surplus)["PS"].normalized_value == 72
     assert _by_quantity(surplus)["CS"].normalized_value == 216
+
+
+@pytest.mark.asyncio
+async def test_assignment_keeps_its_unit_when_the_model_borrows_a_later_percent() -> None:
+    case = _fixture("gdp_deflator.json")
+    submission = _submission(case, "inflation_in_percent")
+    provider = MockLLMProvider(
+        script=[
+            _payload(
+                numbers=[
+                    _number(
+                        checkpoint_id="defl",
+                        quantity="Defl",
+                        raw_text="Defl = NGDP/RGDP*100 = 115. Инфляция Inf = 15%",
+                        value=115,
+                        unit="%",
+                    )
+                ]
+            )
+        ]
+    )
+    result = await normalize_submission(
+        provider=provider,
+        student_text=submission["text"],
+        rubric=Rubric.model_validate(case["rubric"]),
+        model="fast",
+    )
+    deflator = _by_quantity(result)["Defl"]
+    assert deflator.value == 115
+    assert deflator.normalized_value == 115
+    assert _by_quantity(result)["Inf"].normalized_value == pytest.approx(0.15)

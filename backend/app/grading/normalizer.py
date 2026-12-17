@@ -231,7 +231,11 @@ def _postprocess(
             if pre is None:
                 kept.append(number)
                 continue
-            if _same_written_value(pre.value, number.value):
+            # Same digits with a different unit (115 next to a later "%") must not
+            # replace the assignment the scanner read.
+            if _same_written_value(pre.value, number.value) and _same_written_value(
+                pre.normalized_value, number.normalized_value
+            ):
                 kept.append(number)
                 agreed.add(key)
         for key, pre in pre_by_key.items():
