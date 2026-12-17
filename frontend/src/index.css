@@ -1,15 +1,44 @@
 :root {
-  font-family: system-ui, sans-serif;
-  color: #1c1917;
-  background: #fafaf9;
+  color-scheme: light;
+  --bg: #f3f0e8;
+  --surface: #fffcf7;
+  --ink: #1c2430;
+  --muted: #5e6a75;
+  --line: #e3dccd;
+  --accent: #0e6b52;
+  --accent-strong: #0a5340;
+  --accent-soft: #e5f4ef;
+  --danger: #8f2d2d;
+  --danger-soft: #fdecec;
+  --info: #1e4d7b;
+  --info-soft: #e8f1fa;
+  --success: #0e6b52;
+  --success-soft: #e5f4ef;
+  --shadow: 0 12px 40px rgba(48, 40, 24, 0.06);
+  --radius: 14px;
+  --font: "Segoe UI", "Helvetica Neue", sans-serif;
+  --serif: "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, serif;
+  --focus: 0 0 0 3px rgba(14, 107, 82, 0.28);
+}
+
+* {
+  box-sizing: border-box;
 }
 
 body {
   margin: 0;
+  min-height: 100vh;
+  font-family: var(--font);
+  color: var(--ink);
+  background:
+    radial-gradient(ellipse at top, rgba(14, 107, 82, 0.08), transparent 42%),
+    var(--bg);
 }
 
-main {
-  max-width: 40rem;
-  margin: 4rem auto;
-  padding: 0 1.5rem;
+p {
+  line-height: 1.5;
+}
+
+code {
+  font-family: ui-monospace, "Cascadia Code", monospace;
 }
