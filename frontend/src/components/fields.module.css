@@ -1,0 +1,55 @@
+.field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.label {
+  font-size: 0.92rem;
+  font-weight: 650;
+}
+
+.control {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 10px;
+  padding: 0.65rem 0.75rem;
+  font: inherit;
+  color: var(--ink);
+}
+
+.area {
+  min-height: 8rem;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.control:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus);
+}
+
+.control:disabled {
+  background: #f6f3ec;
+  color: var(--muted);
+}
+
+.invalid {
+  border-color: var(--danger);
+}
+
+.hint,
+.error {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.hint {
+  color: var(--muted);
+}
+
+.error {
+  color: var(--danger);
+}

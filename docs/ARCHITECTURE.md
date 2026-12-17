@@ -31,7 +31,7 @@ backend/app/
   grading/arbiter.py
   grading/pipeline.py
 backend/alembic/          migration 74e9423d53e7_initial
-frontend/                 Vite + React + TypeScript shell (no pages yet)
+frontend/                 Vite + React + TypeScript. Routes and API client (frontend/README.md)
 ```
 
 Business HTTP routes use their own prefixes (`/api/auth`, `/api/tasks`, `/api/submissions`). Register them in `app/api/router.py`. Leave `GET /health` at the root. It does not touch the database.
