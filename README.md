@@ -15,7 +15,7 @@ docker compose up --build
 - UI: http://localhost:5173
 - Postgres: localhost:5432 (`taskchecker` / `taskchecker`)
 
-Put the GigaChat authorization key in `GIGACHAT_CREDENTIALS`. Tests and CI use `MockLLMProvider` and do not call the network.
+Put the GigaChat authorization key in `GIGACHAT_CREDENTIALS`. `create_llm_provider()` uses `GigaChatProvider` when that variable is set and `MockLLMProvider` otherwise. Tests and CI leave it empty and do not call the network. Optional: `GIGACHAT_SCOPE` (default `GIGACHAT_API_PERS`) and `GIGACHAT_SSL_VERIFY` (`true`, `false`, or a path to the MinDigit/Sber CA bundle).
 
 ## Tests
 

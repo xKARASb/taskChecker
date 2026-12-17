@@ -20,6 +20,8 @@ backend/app/
   db/session.py           sync engine, get_db()
   llm/base.py             LLMProvider, request/response, errors
   llm/mock.py             MockLLMProvider
+  llm/gigachat.py         GigaChatProvider (OAuth, backoff)
+  llm/factory.py          create_llm_provider
   llm/structured.py       strict JSON helper for the four grading agents
   grading/contracts.py    Pydantic documents for every stage
   grading/hashing.py      normalized_submission_hash (implemented)
@@ -53,8 +55,12 @@ Grading modules do not import SQLAlchemy. The HTTP layer maps a `Task` row to `T
 | --- | --- |
 | `DATABASE_URL` | SQLAlchemy URL. Postgres in Compose (`postgresql+psycopg://...`), SQLite in tests. |
 | `GIGACHAT_CREDENTIALS` | Authorization key. Empty in CI. Never log it. |
+| `GIGACHAT_SCOPE` | OAuth scope. Default `GIGACHAT_API_PERS`. |
 | `GIGACHAT_MODEL_FAST` | Normalization. `Settings.model_name(ModelRole.FAST)`. |
 | `GIGACHAT_MODEL_STRONG` | Rubric builder, logic grader, arbiter. `ModelRole.STRONG`. |
+| `GIGACHAT_AUTH_URL` | Token endpoint. Default `https://ngw.devices.sberbank.ru:9443/api/v2/oauth`. |
+| `GIGACHAT_BASE_URL` | Chat API. Default `https://api.giga.chat/v1`. |
+| `GIGACHAT_SSL_VERIFY` | `true`, `false`, or a path to the Sber / MinDigit CA bundle. |
 | `CORS_ORIGINS` | Comma-separated browser origins. |
 | `JWT_SECRET`, `JWT_ALGORITHM`, `JWT_TTL_SECONDS` | Teacher auth. Defaults exist so the process boots; replace the secret outside local dev. |
 
@@ -110,7 +116,15 @@ LLMProvider.complete(request: LLMRequest) -> LLMResponse
 
 `LLMRequest`: `messages` (`system` \| `user` \| `assistant`), optional `model`, `temperature` (grading stays in 0.0–0.2), optional `json_schema` hint. `LLMResponse.content` is a string. Callers validate it with the Pydantic models. Transport failures raise `LLMRateLimitError` (optional `retry_after_seconds`), `LLMTimeoutError`, or `LLMNetworkError`.
 
-`MockLLMProvider(script=[...], default="{}")` replays scripted strings and records `calls`. CI uses it. The GigaChat adapter (OAuth, backoff on 429 and timeouts) implements `LLMProvider` later and does not change this signature.
+`MockLLMProvider(script=[...], default="{}")` replays scripted strings and records `calls`. CI uses it when `GIGACHAT_CREDENTIALS` is empty.
+
+`GigaChatProvider` implements the same `complete` signature. `create_llm_provider()` returns it when credentials are set, and `MockLLMProvider` otherwise. Reuse one provider so the OAuth token cache is shared.
+
+Token fetch is `POST` to `GIGACHAT_AUTH_URL` with `Authorization: Basic <key>`, a fresh `RqUID`, and `scope` (default `GIGACHAT_API_PERS`). The access token is cached until `expires_at` minus `GIGACHAT_TOKEN_SKEW_SECONDS` (default 60). `expires_at` may be unix seconds or milliseconds. A chat `401` drops that token and fetches once more.
+
+Chat is `POST {GIGACHAT_BASE_URL}/chat/completions` with `temperature` taken from the request. `request.model` is either a GigaChat model id or a `ModelRole` value (`fast` / `strong`), resolved through `Settings.model_name`. An omitted model uses `ModelRole.STRONG`. When `json_schema` is set it is sent as `response_format.type=json_schema`.
+
+Retries cover HTTP 429, HTTP 5xx, timeouts, and network errors: up to `GIGACHAT_MAX_RETRIES` extra attempts (default 3), delay `uniform(0, min(cap, base * 2^attempt))`. A `Retry-After` value (delta-seconds or HTTP-date) is the delay instead. Exhausted calls raise `LLMRateLimitError` (with `retry_after_seconds` when the header was present), `LLMTimeoutError`, or `LLMNetworkError`. Other 4xx responses raise `LLMError` and are not retried. SSL verification follows `GIGACHAT_SSL_VERIFY`. Credentials and tokens are not written into errors.
 
 `app.llm.structured.complete_structured` is the call the four grading agents share. It takes the provider, a `ModelRole`, a system prompt, user content, and a Pydantic model. The system prompt starts with `INJECTION_SAFETY_PREAMBLE` and includes the model's JSON Schema. The helper extracts JSON from code fences or surrounding text, validates it, and on failure retries with that validation error (`retries`, default 1 extra attempt). Temperature defaults to 0.1 and stays in 0.0–0.2. When the retries are exhausted it returns `StructuredResult` with `value=None`, `needs_manual_review=True`, and `error` set to the last failure. It does not return a partial score. Pass the raw submission as `student_text`; the helper wraps it with `wrap_student_submission`.
 
