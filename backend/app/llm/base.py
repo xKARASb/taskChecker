@@ -1,9 +1,7 @@
 """Provider-agnostic chat completion types.
 
-Grading stages call ``LLMProvider.complete`` and validate the string ``content``
-with the Pydantic models in ``app.grading.contracts``. A later structured-output
-helper (not this package yet) owns parse retries and the ``needs_manual_review``
-fallback. This module stays free of GigaChat and of grading types.
+Grading stages call ``app.llm.structured.complete_structured``, which validates
+``content`` and retries. This module stays free of GigaChat and of grading types.
 """
 
 from abc import ABC, abstractmethod

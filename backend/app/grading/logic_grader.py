@@ -13,6 +13,11 @@ and the normalized claims for those checkpoints.
 
 On a schema failure after the shared retry policy, return a ``LogicGrade`` with
 ``needs_manual_review=True`` and no positive scores.
+
+Call ``app.llm.structured.complete_structured`` with ``ModelRole.STRONG``,
+``response_model=LogicGrade``, and the raw submission as ``student_text``.
+If ``needs_manual_review`` is set on the result, return an empty ``LogicGrade``
+with that flag and no positive scores.
 """
 
 from app.grading.contracts import LogicGrade, NormalizedSubmission, Rubric
