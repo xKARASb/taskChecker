@@ -1,5 +1,6 @@
 .field {
   display: grid;
+  align-content: start;
   gap: 0.35rem;
 }
 
@@ -23,6 +24,10 @@
   min-height: 8rem;
   resize: vertical;
   line-height: 1.45;
+}
+
+.select {
+  appearance: auto;
 }
 
 .control:focus {
