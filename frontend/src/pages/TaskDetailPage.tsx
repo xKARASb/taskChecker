@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
-import { getRubric, listSubmissions, rebuildRubric } from "../api/grading";
+import { approveRubric, getRubric, listSubmissions, rebuildRubric, rubricErrorsFrom, saveRubric } from "../api/grading";
+import { ApiError } from "../api/client";
 import { getTask, updateTask } from "../api/tasks";
-import type { RubricState, SubmissionSummary, Task } from "../api/types";
+import type { RubricDocument, RubricPathError, RubricState, SubmissionSummary, Task } from "../api/types";
 import { Alert } from "../components/Alert";
 import { Button, ButtonLink } from "../components/Button";
 import { Card } from "../components/Card";
 import { Spinner } from "../components/Spinner";
 import { messageFromError } from "./errors";
-import { formatScore, formatWhen, submissionStatusLabel } from "./labels";
+import { formatScore, formatWhen, submissionStatusLabel, waitingForApprovalLabel } from "./labels";
 import { POLL_INTERVAL_MS, submissionInProgress } from "./polling";
 import { RubricPanel } from "./RubricPanel";
 import { ShareLink } from "./ShareLink";
@@ -20,6 +21,7 @@ import {
   type TaskFieldErrors,
   type TaskFormValues,
 } from "./taskFormState";
+import { submissionWaitsForApproval } from "./rubricDraft";
 import { usePolling } from "./usePolling";
 import styles from "./pages.module.css";
 
@@ -33,8 +35,13 @@ export function TaskDetailPage() {
   const [saved, setSaved] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [rubric, setRubric] = useState<RubricState | null>(null);
+  const [rubricGeneration, setRubricGeneration] = useState(0);
   const [rubricError, setRubricError] = useState<string | null>(null);
+  const [rubricFieldErrors, setRubricFieldErrors] = useState<RubricPathError[]>([]);
+  const [rubricNotice, setRubricNotice] = useState<string | null>(null);
   const [rebuilding, setRebuilding] = useState(false);
+  const [savingRubric, setSavingRubric] = useState(false);
+  const [approving, setApproving] = useState(false);
   const [submissions, setSubmissions] = useState<SubmissionSummary[] | null>(null);
   const [submissionsError, setSubmissionsError] = useState<string | null>(null);
 
@@ -151,10 +158,78 @@ export function TaskDetailPage() {
       if (!mounted.current) return;
       rubricSeq.current += 1;
       setRubric(next);
+      setRubricGeneration((generation) => generation + 1);
+      setRubricFieldErrors([]);
+      setRubricNotice(null);
     } catch (reason) {
       if (mounted.current) setRubricError(messageFromError(reason, "Не удалось пересобрать критерии"));
     } finally {
       if (mounted.current) setRebuilding(false);
+    }
+  }
+
+  function onRubricEdit() {
+    setRubricFieldErrors([]);
+    setRubricNotice(null);
+    setRubricError(null);
+  }
+
+  async function onSaveRubric(document: RubricDocument): Promise<boolean> {
+    setSavingRubric(true);
+    setRubricError(null);
+    setRubricNotice(null);
+    setRubricFieldErrors([]);
+    try {
+      const next = await saveRubric(id, document);
+      if (!mounted.current) return false;
+      rubricSeq.current += 1;
+      setRubric(next);
+      setRubricGeneration((generation) => generation + 1);
+      setRubricNotice(
+        next.approved
+          ? "Критерии сохранены."
+          : "Критерии сохранены как черновик. Подтвердите их, чтобы проверить работы.",
+      );
+      return true;
+    } catch (reason) {
+      if (!mounted.current) return false;
+      const fields = rubricErrorsFrom(reason);
+      if (fields.length > 0) {
+        setRubricFieldErrors(fields);
+        setRubricError("Сервер не принял критерии. Исправьте отмеченные поля.");
+      } else {
+        setRubricError(messageFromError(reason, "Не удалось сохранить критерии"));
+      }
+      return false;
+    } finally {
+      if (mounted.current) setSavingRubric(false);
+    }
+  }
+
+  async function onApproveRubric(): Promise<boolean> {
+    setApproving(true);
+    setRubricError(null);
+    setRubricNotice(null);
+    try {
+      const next = await approveRubric(id);
+      if (!mounted.current) return false;
+      rubricSeq.current += 1;
+      setRubric(next);
+      setRubricGeneration((generation) => generation + 1);
+      setRubricFieldErrors([]);
+      setRubricNotice("Критерии подтверждены. Проверка работ запущена.");
+      void refreshSubmissions();
+      return true;
+    } catch (reason) {
+      if (!mounted.current) return false;
+      if (reason instanceof ApiError && reason.status === 409) {
+        setRubricError("Подтвердить можно только готовые критерии.");
+      } else {
+        setRubricError(messageFromError(reason, "Не удалось подтвердить критерии"));
+      }
+      return false;
+    } finally {
+      if (mounted.current) setApproving(false);
     }
   }
 
@@ -170,6 +245,9 @@ export function TaskDetailPage() {
   }
 
   if (!task || !values) return <Spinner label="Загружаем задание" />;
+
+  const rubricApproved = rubric ? rubric.approved === true : null;
+  const waitingCount = (submissions ?? []).filter((item) => submissionWaitsForApproval(item, rubricApproved)).length;
 
   return (
     <>
@@ -201,7 +279,24 @@ export function TaskDetailPage() {
             </div>
           </form>
         </Card>
-        <RubricPanel rubric={rubric} error={rubricError} rebuilding={rebuilding} onRebuild={() => void onRebuild()} />
+        <div className={styles.stack} data-testid="rubric-approval">
+        {waitingCount > 0 ? <Alert tone="info">{waitingForApprovalLabel(waitingCount)}</Alert> : null}
+        <RubricPanel
+          rubric={rubric}
+          taskMaxScore={task.max_score}
+          error={rubricError}
+          fieldErrors={rubricFieldErrors}
+          notice={rubricNotice}
+          rebuilding={rebuilding}
+          saving={savingRubric}
+          approving={approving}
+          generation={rubricGeneration}
+          onRebuild={() => void onRebuild()}
+          onSave={onSaveRubric}
+          onApprove={onApproveRubric}
+          onEdit={onRubricEdit}
+        />
+        </div>
         <Card title="Работы">
           {submissionsError ? <Alert tone="error">{submissionsError}</Alert> : null}
           {submissions === null && !submissionsError ? <Spinner label="Загружаем работы" /> : null}
@@ -223,7 +318,7 @@ export function TaskDetailPage() {
                       <td>
                         <Link to={`/teacher/tasks/${task.id}/submissions/${item.id}`}>{item.student_name}</Link>
                       </td>
-                      <td>{submissionStatusLabel(item.status)}</td>
+                      <td>{submissionStatusLabel(item.status, submissionWaitsForApproval(item, rubricApproved))}</td>
                       <td>{formatScore(item.score, item.max_score, task.score_decimals)}</td>
                       <td>{formatWhen(item.created_at)}</td>
                     </tr>

@@ -266,6 +266,7 @@ function SubmissionResult({
   onRetry?: () => void;
 }) {
   const pending = view ? isPendingSubmission(view.status) : false;
+  const waitingForRubric = view?.waiting_for_rubric === true && view.status === "queued";
   const feedback = view?.feedback?.trim() ?? "";
 
   return (
@@ -273,6 +274,7 @@ function SubmissionResult({
       <div className={styles.stack} aria-live="polite">
         {!view && !pollError ? <Spinner label="Загружаем результат" /> : null}
         {pollError ? <Alert tone="error">{pollError}</Alert> : null}
+        {waitingForRubric ? <Alert tone="info">Работа принята, ожидает проверки</Alert> : null}
         {view?.status === "needs_manual_review" ? (
           <Alert tone="info">
             Решение отправлено на ручную проверку. Преподаватель посмотрит его и поставит балл.
@@ -284,7 +286,7 @@ function SubmissionResult({
           </Alert>
         ) : null}
         {view?.status === "done" ? <p className={styles.kicker}>Проверено</p> : null}
-        {pending ? (
+        {pending && !waitingForRubric ? (
           <Spinner
             label={view?.status === "processing" ? "Проверяем решение…" : "Решение в очереди на проверку"}
           />

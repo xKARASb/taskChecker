@@ -9,12 +9,14 @@ const TOKEN_KEY = "taskchecker.access_token";
 export class ApiError extends Error {
   readonly status: number;
   readonly detail: string;
+  readonly body: unknown;
 
-  constructor(status: number, detail: string) {
+  constructor(status: number, detail: string, body: unknown = null) {
     super(detail);
     this.name = "ApiError";
     this.status = status;
     this.detail = detail;
+    this.body = body;
   }
 }
 
@@ -89,35 +91,44 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
 
   const text = await response.text();
+  const parsed = parseBody(text);
   if (!response.ok) {
     if (response.status === 401 && options.auth !== false) {
       setToken(null);
       onUnauthorized?.();
     }
-    throw new ApiError(response.status, detailFromText(text));
+    throw new ApiError(response.status, detailFromBody(parsed, text), parsed);
   }
 
   if (!text) return undefined as T;
   return JSON.parse(text) as T;
 }
 
-function detailFromText(text: string): string {
-  if (!text) return "Запрос не выполнен";
+function parseBody(text: string): unknown {
+  if (!text) return null;
   try {
-    const data: unknown = JSON.parse(text);
-    if (isRecord(data) && typeof data.detail === "string" && data.detail.trim()) {
-      return data.detail;
-    }
-    if (isRecord(data) && Array.isArray(data.detail)) {
-      const messages = data.detail
-        .map((item) => (isRecord(item) && typeof item.msg === "string" ? item.msg : null))
-        .filter((item): item is string => item !== null);
-      if (messages.length > 0) return messages.join(". ");
-    }
+    return JSON.parse(text) as unknown;
   } catch {
-    return text;
+    return null;
   }
-  return "Запрос не выполнен";
+}
+
+function detailFromBody(data: unknown, text: string): string {
+  if (!isRecord(data)) return text || "Запрос не выполнен";
+  if (typeof data.detail === "string" && data.detail.trim()) return data.detail;
+  if (Array.isArray(data.errors)) {
+    const messages = data.errors
+      .map((item) => (isRecord(item) && typeof item.message === "string" ? item.message : null))
+      .filter((item): item is string => item !== null && item.trim().length > 0);
+    if (messages.length > 0) return messages.join(". ");
+  }
+  if (Array.isArray(data.detail)) {
+    const messages = data.detail
+      .map((item) => (isRecord(item) && typeof item.msg === "string" ? item.msg : null))
+      .filter((item): item is string => item !== null);
+    if (messages.length > 0) return messages.join(". ");
+  }
+  return text || "Запрос не выполнен";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
