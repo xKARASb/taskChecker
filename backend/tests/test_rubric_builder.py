@@ -8,6 +8,7 @@ from app.db.models import Rubric as RubricRow
 from app.db.models import Task, Teacher
 from app.db.rubric_store import get_or_build_rubric
 from app.grading.contracts import CheckpointType, Rubric
+from app.grading.deterministic import quantity_key
 from app.grading.rubric_builder import RUBRIC_TEMPERATURE, RubricBuildResult, build_rubric
 from app.llm.mock import MockLLMProvider
 from app.llm.structured import INJECTION_SAFETY_PREAMBLE
@@ -21,14 +22,22 @@ def _checkpoint(
     *,
     checkpoint_type: str = "numeric",
     depends_on: list[str] | None = None,
+    quantity: str | None = None,
+    value: float | None = None,
+    unit: str | None = "руб.",
 ) -> dict[str, object]:
+    if checkpoint_type == "hybrid" and quantity is None:
+        chosen, chosen_value = "MC", 5.0
+    else:
+        chosen = "TC" if quantity is None else quantity
+        chosen_value = 150.0 if value is None else value
     body: dict[str, object] = {
         "id": checkpoint_id,
         "title": checkpoint_id,
         "type": checkpoint_type,
         "max_score": score,
         "depends_on": depends_on or [],
-        "expected_values": [{"quantity": "TC", "value": 150, "unit": "руб."}],
+        "expected_values": [{"quantity": chosen, "value": chosen_value, "unit": unit}],
         "common_mistakes": ["забыли FC"],
     }
     if checkpoint_type == "formula":
@@ -121,6 +130,11 @@ async def test_build_rubric_accepts_a_valid_draft_and_keeps_the_prompt_small() -
     assert "positive magnitude" in system
     assert "Q = (a - c)/(2*b)" in system
     assert "Quantity name, e.g. MC" not in system
+    assert "L_before" in system
+    assert "OC_A" in system
+    assert "one checkpoint only" in system
+    assert "Leave that symbol unchanged" in system
+    assert "short suffix" in system
     assert "<student_submission>" not in user
     assert "<task_statement>" in user
     assert "Найдите TC и MC." in user
@@ -493,6 +507,141 @@ async def test_a_missing_parenthesis_is_closed_instead_of_rejecting_the_rubric()
     assert result.rubric is not None
     assert result.rubric.checkpoints[0].expected_formula == "E = (dQ/dP)*(P/Q)"
     assert len(provider.calls) == 1
+
+
+def _quantity_names(rubric: Rubric) -> list[str]:
+    return [
+        expected.quantity
+        for checkpoint in rubric.checkpoints
+        for expected in checkpoint.expected_values
+    ]
+
+
+@pytest.mark.asyncio
+async def test_shared_quantity_names_are_split_and_passed_to_entities() -> None:
+    payload = json.loads(
+        _payload(
+            [
+                _checkpoint(
+                    "employment_before",
+                    2,
+                    quantity="L",
+                    value=80,
+                    unit="работников",
+                ),
+                _checkpoint(
+                    "employment_after",
+                    2,
+                    quantity="L",
+                    value=40,
+                    unit="работников",
+                ),
+            ],
+            max_score=4,
+        )
+    )
+    payload["entities"] = ["L", " L "]
+    result, _provider = await _build(
+        script=[json.dumps(payload, ensure_ascii=False)],
+        max_score=4,
+    )
+
+    assert result.needs_manual_review is False
+    rubric = result.rubric
+    assert rubric is not None
+    assert _quantity_names(rubric) == ["L_employment_before", "L_employment_after"]
+    assert [item.value for item in rubric.checkpoints[0].expected_values] == [80]
+    assert rubric.checkpoints[1].expected_values[0].value == 40
+    assert rubric.checkpoints[1].expected_values[0].unit == "работников"
+    keys = [quantity_key(name) for name in _quantity_names(rubric)]
+    assert len(keys) == len(set(keys))
+    assert "L" not in rubric.entities
+    assert rubric.entities == ["L_employment_before", "L_employment_after"]
+
+
+@pytest.mark.asyncio
+async def test_alias_quantities_are_split_so_one_number_cannot_score_twice() -> None:
+    payload = json.loads(
+        _payload(
+            [
+                _checkpoint("price_floor", 2, quantity="P", value=40),
+                _checkpoint("price_equilibrium", 2, quantity="цена", value=30),
+            ],
+            max_score=4,
+        )
+    )
+    payload["entities"] = ["P", "цена"]
+    result, _provider = await _build(
+        script=[json.dumps(payload, ensure_ascii=False)],
+        max_score=4,
+    )
+
+    rubric = result.rubric
+    assert rubric is not None
+    names = _quantity_names(rubric)
+    assert names == ["P_price_floor", "цена_price_equilibrium"]
+    assert len({quantity_key(name) for name in names}) == 2
+    assert quantity_key("P") not in {quantity_key(name) for name in names}
+    assert rubric.entities == names
+
+
+@pytest.mark.asyncio
+async def test_repeated_quantity_inside_one_checkpoint_gets_a_serial_suffix() -> None:
+    payload = {
+        "max_score": 4,
+        "entities": ["альтернативная стоимость"],
+        "checkpoints": [
+            {
+                "id": "opportunity_costs",
+                "title": "Альтернативные стоимости",
+                "type": "numeric",
+                "max_score": 4,
+                "depends_on": [],
+                "expected_values": [
+                    {"quantity": "альтернативная стоимость", "value": 0.5, "unit": "кг"},
+                    {"quantity": "альтернативная  стоимость", "value": 1, "unit": "кг"},
+                ],
+            }
+        ],
+    }
+    result, _provider = await _build(
+        script=[json.dumps(payload, ensure_ascii=False)],
+        max_score=4,
+    )
+
+    rubric = result.rubric
+    assert rubric is not None
+    names = _quantity_names(rubric)
+    assert names == [
+        "альтернативная стоимость_opportunity_costs",
+        "альтернативная  стоимость_opportunity_costs_2",
+    ]
+    assert [item.value for item in rubric.checkpoints[0].expected_values] == [0.5, 1]
+    assert len({quantity_key(name) for name in names}) == 2
+    assert rubric.entities == names
+
+
+@pytest.mark.asyncio
+async def test_distinct_quantities_are_kept_and_added_to_entities() -> None:
+    payload = json.loads(
+        _payload(
+            [
+                _checkpoint("oc_a", 2, quantity="OC_A", value=0.5, unit="кг"),
+                _checkpoint("oc_b", 2, quantity="OC_B", value=1, unit="кг"),
+            ],
+            max_score=4,
+        )
+    )
+    payload["entities"] = [" honey ", "OC_A"]
+    result, _provider = await _build(
+        script=[json.dumps(payload, ensure_ascii=False)],
+        max_score=4,
+    )
+
+    rubric = result.rubric
+    assert rubric is not None
+    assert _quantity_names(rubric) == ["OC_A", "OC_B"]
+    assert rubric.entities == ["honey", "OC_A", "OC_B"]
 
 
 @pytest.fixture
