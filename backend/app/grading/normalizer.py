@@ -7,12 +7,20 @@ lists rubric entities and checkpoint ids, titles, and quantity names only.
 Reference values, expected formulas, criteria, and common mistakes are not
 sent, so the model cannot copy the answer.
 
-A deterministic scan extracts assignments and short equations (``=``, ``*``,
-``/``) before the model reply is trusted. Those spans are merged with the
-model's numbers and formulas. Explicit ``name = value`` assignments replace a
-model number for the same quantity. A number whose ``raw_text`` is not an exact
-substring of the submission is dropped, and so is a claim whose ``quote`` is
-not. Regex formulas are slices of the submission, so they pass the same check.
+A deterministic scan extracts assignments, short equations (``=``, ``*``,
+``/``), and magnitudes stated in a sentence (``составит``, ``равен``, a
+quantity followed by a number). A symbol that is only an operand
+(``28 - 2*q1 - q2 = 4``) is not an assignment. ``m`` and ``m'`` stay distinct,
+and so do ``q1`` and ``q2``. Scale words (тыс., млн, млрд) count before the
+number, after it, and on either side of руб. Those spans are merged with the
+model's numbers and formulas. An explicit ``name = value`` assignment replaces
+a model number for the same quantity. A stated magnitude fills a quantity the
+assignment did not set, and can be tagged to one checkpoint when several
+share a name. When the scan and the model wrote the same number but only the
+scan kept тыс./млн/млрд, the scan's converted value replaces the model number.
+A number whose ``raw_text`` is not an exact substring of the submission is
+dropped, and so is a claim whose ``quote`` is not. Regex
+formulas are slices of the submission, so they pass the same check.
 
 Unit conversion is applied again in Python when the written unit and the
 canonical unit (the matching ``expected_values[].unit``) are both recognized:
@@ -71,6 +79,19 @@ A number written only inside a formula is still a number. From
 A = B/C*100 = 3 extract 3 for A. From E = -0.5 extract -0.5.
 From E = -50% extract value -50 and unit %. Do not drop the percent
 sign or rewrite -50% as a bare -0.5; leave the unit as %.
+From q1 = q2 = 8 extract 8 for both q1 and q2. q1 and q2 are different
+quantities. m and m' are different quantities.
+
+A magnitude stated in a sentence is still a number. From
+"выручка 19,2 тыс. руб." extract 19.2 for выручка. From
+"выпуск составит 8" extract 8 for выпуск. From "прибыль равна 10 руб."
+extract 10. Bind it to the quantity the sentence names, not to a symbol
+that is only an operand in a longer equation. From
+"28 - 2*q1 - q2 = 4" do not extract q2 = 4.
+
+тыс., млн, and млрд scale the number in any position, including
+"12 тыс. руб.", "тыс. 12 руб.", "12 руб. тыс.", "млн руб. 2",
+and "3 (млрд руб.)".
 
 When a checkpoint quantity is r, map the discount rate the student
 wrote (r = 0.1 and r = 10% are both that rate) onto that quantity.
@@ -244,27 +265,7 @@ def _postprocess(
     formulas = [_normalize_formula(formula, known_ids, formula_ids) for formula in parsed.formulas]
     pre_numbers, pre_formulas = _preextract(student_text, rubric)
     pre_numbers = [_normalize_number(number, known_ids, canonical) for number in pre_numbers]
-    pre_by_key = {quantity_key(number.quantity): number for number in pre_numbers}
-    agreed: set[str] = set()
-    if pre_by_key:
-        kept: list[ExtractedNumber] = []
-        for number in numbers:
-            key = quantity_key(number.quantity)
-            pre = pre_by_key.get(key)
-            if pre is None:
-                kept.append(number)
-                continue
-            # Same digits with a different unit (115 next to a later "%") must not
-            # replace the assignment the scanner read.
-            if _same_written_value(pre.value, number.value) and _same_written_value(
-                pre.normalized_value, number.normalized_value
-            ):
-                kept.append(number)
-                agreed.add(key)
-        for key, pre in pre_by_key.items():
-            if key not in agreed:
-                kept.append(pre)
-        numbers = kept
+    numbers = _merge_scanned_numbers(numbers, pre_numbers)
     seen = {(formula.checkpoint_id, formula.expression.strip()) for formula in formulas}
     for formula in pre_formulas:
         if not quote_in_submission(formula.expression, student_text):
@@ -430,15 +431,16 @@ def _convert_unit(
     return None
 
 
-_LHS_RE = re.compile(
-    r"(?<![A-Za-z0-9_/*])"
-    r"(?P<name>"
+_NAME_BODY = (
     r"d[A-Za-z]+/d[A-Za-z]+"
     r"|"
     r"[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*(?:/[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*)?"
-    r")"
-    r"[ \t]*=",
+    r"[′'’]{0,2}"
 )
+_LHS_RE = re.compile(
+    rf"(?<![A-Za-z0-9_/*])(?P<name>{_NAME_BODY})[ \t]*=",
+)
+_PURE_SYMBOL_RE = re.compile(rf"(?:{_NAME_BODY})\Z")
 _PURE_RE = re.compile(
     r"^(?P<sign>[-+])?\s*(?P<num>\d+(?:[.,]\d+)?)(?P<unit>\s*.*)$",
 )
@@ -472,38 +474,171 @@ def _same_written_value(left: float, right: float) -> bool:
     return abs(left - right) <= 1e-9 * scale
 
 
+def _values_agree(left: ExtractedNumber, right: ExtractedNumber) -> bool:
+    return _same_written_value(left.value, right.value) and _same_written_value(
+        left.normalized_value, right.normalized_value
+    )
+
+
+def _merge_scanned_numbers(
+    model_numbers: list[ExtractedNumber],
+    scanned: list[ExtractedNumber],
+) -> list[ExtractedNumber]:
+    """Assignments override the model. A stated magnitude fills a gap.
+
+    An explicit ``name = value`` scan replaces a model number for that quantity
+    when the written value differs. A sentence magnitude stays alongside the
+    model when it carries a different value or a checkpoint the model number
+    does not already occupy. The one replacement is a scale word: the same
+    written number, with тыс./млн/млрд only in the scan, so the converted value
+    is the one that is kept.
+    """
+
+    groups: dict[str, list[ExtractedNumber]] = {}
+    for number in scanned:
+        groups.setdefault(quantity_key(number.quantity), []).append(number)
+    consumed: set[int] = set()
+    kept: list[ExtractedNumber] = []
+    for number in model_numbers:
+        group = groups.get(quantity_key(number.quantity), [])
+        assignments = [item for item in group if "=" in item.raw_text]
+        agreed = [item for item in assignments if _values_agree(item, number)]
+        if assignments and not agreed:
+            continue
+        kept.append(number)
+        for item in group:
+            if _values_agree(item, number):
+                consumed.add(id(item))
+    for number in scanned:
+        if id(number) in consumed:
+            continue
+        key = quantity_key(number.quantity)
+        same = [
+            item
+            for item in kept
+            if quantity_key(item.quantity) == key and _values_agree(item, number)
+        ]
+        if same and number.checkpoint_id is None:
+            continue
+        if same and any(item.checkpoint_id == number.checkpoint_id for item in same):
+            continue
+        if _replace_unscaled(kept, number):
+            continue
+        if any(
+            quantity_key(item.quantity) == key and item.checkpoint_id == number.checkpoint_id
+            for item in kept
+        ):
+            continue
+        kept.append(number)
+    return kept
+
+
+def _replace_unscaled(kept: list[ExtractedNumber], scanned: ExtractedNumber) -> bool:
+    """Replace a model number that dropped тыс./млн/млрд from this written value."""
+
+    replaced = False
+    key = quantity_key(scanned.quantity)
+    for index, item in enumerate(kept):
+        if quantity_key(item.quantity) != key or not _scale_corrects(item, scanned):
+            continue
+        checkpoint_id = scanned.checkpoint_id or item.checkpoint_id
+        kept[index] = scanned.model_copy(update={"checkpoint_id": checkpoint_id})
+        replaced = True
+    return replaced
+
+
+def _scale_corrects(model: ExtractedNumber, scanned: ExtractedNumber) -> bool:
+    """True when the scan's digits sit in the model quote and carry a scale word.
+
+    The model may leave тыс./млн/млрд out of a short quote, fold the scale into
+    ``value``, or quote a whole sentence so conversion runs a second time.
+    The scan converts the written number once.
+    """
+
+    scanned_scale = _money_scale(scanned.raw_text)
+    if scanned_scale is None or scanned_scale == 1.0:
+        return False
+    if _same_written_value(model.normalized_value, scanned.normalized_value):
+        return False
+    scanned_token = _num_token(scanned.raw_text)
+    if scanned_token is None:
+        return False
+    return scanned_token in _num_tokens(model.raw_text)
+
+
+def _num_token(text: str) -> str | None:
+    match = re.search(r"\d+(?:[.,]\d+)?", text)
+    if match is None:
+        return None
+    return match.group(0).replace(",", ".")
+
+
+def _num_tokens(text: str) -> set[str]:
+    return {match.group(0).replace(",", ".") for match in re.finditer(r"\d+(?:[.,]\d+)?", text)}
+
+
 def _preextract(
     student_text: str,
     rubric: Rubric,
 ) -> tuple[list[ExtractedNumber], list[ExtractedFormula]]:
-    """Assignments and short equations copied from the submission."""
+    """Assignments, chained results, and sentence magnitudes from the submission."""
 
-    numbers: dict[str, ExtractedNumber] = {}
-    formulas: list[ExtractedFormula] = []
-    seen: set[tuple[str | None, str]] = set()
+    found: list[tuple[str, int, int, int]] = []
+    covered: list[tuple[int, int]] = []
     pos = 0
     while True:
         match = _LHS_RE.search(student_text, pos)
         if match is None:
             break
+        if not _is_assignment_lhs(student_text, match.start("name")):
+            pos = match.end()
+            continue
         span = _read_expression(student_text, match.end())
         if span is None:
             pos = match.end()
             continue
         expr_start, expr_end = span
+        found.append((match.group("name"), match.start("name"), expr_start, expr_end))
+        covered.append((match.start("name"), expr_end))
+        pos = max(expr_end, match.end())
+    counts: dict[str, int] = {}
+    for name, _name_start, _expr_start, _expr_end in found:
+        counts[name] = counts.get(name, 0) + 1
+    seen_index: dict[str, int] = {}
+    numbers: dict[str, ExtractedNumber] = {}
+    formulas: list[ExtractedFormula] = []
+    seen: set[tuple[str | None, str]] = set()
+    for name, name_start, expr_start, expr_end in found:
+        occurrence = seen_index.get(name, 0)
+        seen_index[name] = occurrence + 1
         _collect_assignment(
             student_text,
             rubric,
-            name=match.group("name"),
-            name_start=match.start("name"),
+            name=name,
+            name_start=name_start,
             expr_start=expr_start,
             expr_end=expr_end,
+            occurrence=occurrence,
+            occurrences=counts[name],
             numbers=numbers,
             formulas=formulas,
             seen=seen,
         )
-        pos = max(expr_end, match.end())
-    return list(numbers.values()), formulas
+    stated = _stated_numbers(student_text, rubric, covered, set(numbers))
+    merged = list(numbers.values())
+    merged.extend(stated)
+    return merged, formulas
+
+
+def _is_assignment_lhs(text: str, name_start: int) -> bool:
+    """False when the name is an operand, as in ``a - q2 = 4``."""
+
+    index = name_start - 1
+    while index >= 0 and text[index] in " \t":
+        index -= 1
+    if index < 0:
+        return True
+    return text[index] not in _OPERATORS
 
 
 def _collect_assignment(
@@ -514,6 +649,8 @@ def _collect_assignment(
     name_start: int,
     expr_start: int,
     expr_end: int,
+    occurrence: int,
+    occurrences: int,
     numbers: dict[str, ExtractedNumber],
     formulas: list[ExtractedFormula],
     seen: set[tuple[str | None, str]],
@@ -533,17 +670,51 @@ def _collect_assignment(
     pure_at = [index for index, part in enumerate(parts) if _parse_pure(part[2]) is not None]
     if not pure_at:
         return
-    start, end, part = parts[pure_at[-1]]
+    _start, end, part = parts[pure_at[-1]]
     parsed = _parse_pure(part)
     if parsed is None:
         return
     value, unit = parsed
-    raw_text = text[name_start:end].strip()
-    if not quote_in_submission(raw_text, text):
-        return
-    quantity, checkpoint_id = _bind_symbol(name, rubric)
+    clause = _clause_containing(text, name_start, end)
+    symbols: list[tuple[str, int]] = [(name, name_start)]
+    for part_start, _part_end, body in parts[: pure_at[-1]]:
+        symbol = _pure_symbol(body)
+        if symbol is None:
+            continue
+        symbols.append((symbol, part_start))
+    for symbol, symbol_start in symbols:
+        raw_text = text[symbol_start:end].strip()
+        if not quote_in_submission(raw_text, text):
+            continue
+        symbol_occurrence = occurrence if symbol == name else 0
+        symbol_count = occurrences if symbol == name else 1
+        quantity, checkpoint_id = _bind_symbol(
+            symbol,
+            rubric,
+            clause=clause,
+            occurrence=symbol_occurrence,
+            occurrences=symbol_count,
+        )
+        _store_number(
+            numbers,
+            quantity=quantity,
+            checkpoint_id=checkpoint_id,
+            raw_text=raw_text,
+            value=value,
+            unit=unit,
+        )
+
+
+def _store_number(
+    numbers: dict[str, ExtractedNumber],
+    *,
+    quantity: str,
+    checkpoint_id: str | None,
+    raw_text: str,
+    value: float,
+    unit: str | None,
+) -> None:
     key = quantity_key(quantity)
-    numbers.pop(key, None)
     numbers[key] = ExtractedNumber(
         checkpoint_id=checkpoint_id,
         quantity=quantity,
@@ -553,6 +724,13 @@ def _collect_assignment(
         normalized_value=value,
         normalized_unit=unit,
     )
+
+
+def _pure_symbol(part: str) -> str | None:
+    body = part.strip()
+    if _PURE_SYMBOL_RE.fullmatch(body) is None:
+        return None
+    return body
 
 
 def _add_formula(
@@ -591,22 +769,601 @@ def _formula_checkpoint_ids(expression: str, rubric: Rubric) -> list[str]:
     return found
 
 
-def _bind_symbol(symbol: str, rubric: Rubric) -> tuple[str, str | None]:
+def _bind_symbol(
+    symbol: str,
+    rubric: Rubric,
+    *,
+    clause: str = "",
+    occurrence: int = 0,
+    occurrences: int = 1,
+) -> tuple[str, str | None]:
+    """Map a written symbol onto a rubric quantity.
+
+    An exact quantity name wins. A primed symbol (``m'``) and a repeated base
+    symbol are different quantities when the rubric's formulas share a left-hand
+    side: the primed or later one binds to the quantity marked new.
+    """
+
     key = quantity_key(symbol.replace("/", ""))
+    hits = _quantity_hits(key, rubric)
+    if len(hits) == 1:
+        return hits[0]
+    if len(hits) > 1:
+        return hits[0][0], None
+    base, primed = _strip_prime(symbol)
+    candidates = _formula_candidates(base, rubric)
+    chosen = _choose_candidate(
+        candidates,
+        rubric,
+        primed=primed,
+        clause=clause,
+        occurrence=occurrence,
+        occurrences=occurrences,
+    )
+    if chosen is not None and _rename_is_safe(base, chosen[0]):
+        return chosen
+    if not primed:
+        for entity in rubric.entities:
+            if quantity_key(entity.replace("/", "")) == key:
+                return entity, None
+    return symbol, None
+
+
+def _rename_is_safe(written: str, quantity: str) -> bool:
+    """A short symbol such as ``L`` is not a rename target for ``Ld``.
+
+    ``m`` may still become ``денежный мультипликатор``. Renaming onto a
+    different ascii symbol would hide the number the student actually wrote.
+    """
+
+    if quantity_key(written) == quantity_key(quantity):
+        return True
+    return _PURE_SYMBOL_RE.fullmatch(quantity.strip()) is None
+
+
+def _quantity_hits(key: str, rubric: Rubric) -> list[tuple[str, str]]:
     hits: list[tuple[str, str]] = []
     for checkpoint in rubric.checkpoints:
         for expected in checkpoint.expected_values:
             if quantity_key(expected.quantity) == key:
                 hits.append((expected.quantity, checkpoint.id))
-    if hits:
-        quantity = hits[0][0]
-        ids = {checkpoint_id for _, checkpoint_id in hits}
-        checkpoint_id = ids.pop() if len(ids) == 1 else None
-        return quantity, checkpoint_id
-    for entity in rubric.entities:
-        if quantity_key(entity.replace("/", "")) == key:
-            return entity, None
-    return symbol, None
+    return hits
+
+
+def _strip_prime(symbol: str) -> tuple[str, bool]:
+    trimmed = symbol.rstrip("′'’")
+    return trimmed, trimmed != symbol
+
+
+def _single_lhs(formula: str) -> str | None:
+    if "=" not in formula:
+        return None
+    lhs = formula.split("=", 1)[0].strip().replace(" ", "")
+    if _PURE_SYMBOL_RE.fullmatch(lhs) is None:
+        return None
+    return lhs
+
+
+def _formula_candidates(symbol: str, rubric: Rubric) -> list[tuple[str, str]]:
+    key = quantity_key(symbol)
+    found: list[tuple[str, str]] = []
+    for checkpoint in rubric.checkpoints:
+        if not checkpoint.expected_values:
+            continue
+        # Alternatives are rearrangements and put other symbols on the left.
+        # Only the checkpoint's own formula names its quantity.
+        formulas = [checkpoint.expected_formula] if checkpoint.expected_formula else []
+        matched = False
+        for formula in formulas:
+            lhs = _single_lhs(formula)
+            if lhs is None:
+                continue
+            base, _primed = _strip_prime(lhs)
+            if quantity_key(base) == key or quantity_key(lhs) == key:
+                matched = True
+                break
+        if matched:
+            found.append((checkpoint.expected_values[0].quantity, checkpoint.id))
+    return found
+
+
+def _looks_new(rubric: Rubric, checkpoint_id: str) -> bool:
+    checkpoint = next(item for item in rubric.checkpoints if item.id == checkpoint_id)
+    blob = " ".join(
+        [checkpoint.title, *(expected.quantity for expected in checkpoint.expected_values)]
+    ).casefold()
+    return re.search(r"нов|new|′|'", blob) is not None
+
+
+def _choose_candidate(
+    candidates: list[tuple[str, str]],
+    rubric: Rubric,
+    *,
+    primed: bool,
+    clause: str,
+    occurrence: int,
+    occurrences: int,
+) -> tuple[str, str | None] | None:
+    if not candidates:
+        return None
+    newer = [item for item in candidates if _looks_new(rubric, item[1])]
+    older = [item for item in candidates if item not in newer]
+    if primed:
+        # m' is not the base quantity. Leave it unbound when nothing is marked new.
+        pool = newer
+    elif occurrences == 1 and len(older) == 1:
+        pool = older
+    else:
+        pool = candidates
+    # A later copy of the same symbol is a different quantity. It binds to the
+    # checkpoint marked new, and otherwise keeps the written symbol so it does
+    # not overwrite the first value.
+    if not primed and occurrences >= 2 and occurrence > 0:
+        if len(newer) == 1:
+            return newer[0]
+        return None
+    picked = _pick_by_clause(pool, rubric, clause)
+    if picked is not None:
+        return picked
+    if len(pool) == 1:
+        return pool[0]
+    if not primed and occurrence == 0 and len(older) == 1:
+        return older[0]
+    if primed and len(newer) == 1:
+        return newer[0]
+    return None
+
+
+def _pick_by_clause(
+    pool: list[tuple[str, str]],
+    rubric: Rubric,
+    clause: str,
+) -> tuple[str, str | None] | None:
+    if not clause.strip() or len(pool) < 2:
+        return None
+    scored: list[tuple[float, str, str]] = []
+    for quantity, checkpoint_id in pool:
+        checkpoint = next(item for item in rubric.checkpoints if item.id == checkpoint_id)
+        score = _context_score(clause, checkpoint.title + " " + quantity)
+        scored.append((score, quantity, checkpoint_id))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    if scored[0][0] > scored[1][0] and scored[0][0] > 0:
+        return scored[0][1], scored[0][2]
+    return None
+
+
+_SCALE_WORD = r"(?:миллиард\w*|млрд|миллион\w*|млн|тысяч\w*|тыс)\.?"
+_CUR_WORD = r"(?:рублей|рубля|руб\.?|₽)"
+_NUM_WORD = r"[-+]?\d+(?:[.,]\d+)?"
+_COUNT_WORD = r"(?:штук\w*|шт\.?|человек\w*|чел\.?|бутыл\w*|работник\w*)"
+_MAGNITUDE_RE = re.compile(
+    "(?:"
+    + "|".join(
+        (
+            rf"{_SCALE_WORD}\s+{_CUR_WORD}\s+{_NUM_WORD}",
+            rf"{_CUR_WORD}\s+{_SCALE_WORD}\s+{_NUM_WORD}",
+            rf"{_SCALE_WORD}\s+{_NUM_WORD}(?:\s+{_CUR_WORD})?",
+            rf"{_NUM_WORD}\s+{_SCALE_WORD}(?:\s+{_CUR_WORD})?",
+            rf"{_NUM_WORD}\s+{_CUR_WORD}\s+{_SCALE_WORD}",
+            rf"{_NUM_WORD}\s*\(\s*{_SCALE_WORD}(?:\s+{_CUR_WORD})?\s*\)",
+            rf"{_NUM_WORD}\s*\(\s*{_CUR_WORD}\s+{_SCALE_WORD}\s*\)",
+            rf"{_NUM_WORD}\s*%",
+            rf"{_NUM_WORD}\s+процент\w*",
+            rf"{_NUM_WORD}\s+{_COUNT_WORD}",
+            rf"{_NUM_WORD}\s+{_CUR_WORD}",
+        )
+    )
+    + ")",
+    re.IGNORECASE,
+)
+_COPULA_RE = re.compile(
+    r"(?P<cue>[A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9_′'’]*"
+    r"(?:\s+[A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9_′'’]*){0,4})"
+    r"\s+"
+    r"(?:составит|составля(?:ет|ют)|рав(?:ен|на|но|ны)|равняется|получится|получим)"
+    r"\s+",
+    re.IGNORECASE,
+)
+_STEM_SUFFIXES = (
+    "иями",
+    "ость",
+    "ост",
+    "ями",
+    "ами",
+    "ого",
+    "ему",
+    "ыми",
+    "ими",
+    "ой",
+    "ый",
+    "ий",
+    "ая",
+    "ое",
+    "ые",
+    "ие",
+    "ов",
+    "ев",
+    "ам",
+    "ям",
+    "ах",
+    "ях",
+    "ом",
+    "ем",
+    "ию",
+    "ью",
+    "ия",
+    "а",
+    "я",
+    "ы",
+    "и",
+    "у",
+    "ю",
+    "е",
+    "о",
+)
+_STOP_STEMS = {
+    "в",
+    "и",
+    "на",
+    "для",
+    "по",
+    "из",
+    "от",
+    "до",
+    "это",
+    "при",
+    "не",
+    "или",
+    "как",
+    "что",
+    "руб",
+    "шт",
+    "тыс",
+    "млн",
+    "млрд",
+    "нужн",
+    "прод",
+    "точк",
+}
+# Stem sequence → symbol that ``_bind_symbol`` can match to a rubric quantity.
+_SYNONYMS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("выручк",), "TR"),
+    (("прибыл",), "Profit"),
+    (("цен",), "P"),
+    (("количеств",), "Q"),
+    (("выпуск",), "Q"),
+    (("мультипликатор",), "m"),
+    (("денежн", "баз"), "B"),
+    (("денежн", "масс"), "M"),
+    (("эластичн",), "E_d"),
+    (("дол",), "share"),
+)
+
+
+def _stated_numbers(
+    text: str,
+    rubric: Rubric,
+    covered: list[tuple[int, int]],
+    assigned_keys: set[str],
+) -> list[ExtractedNumber]:
+    """Magnitudes that are not ``name = value``, bound to the quantity they name."""
+
+    occupied = list(covered)
+    numbers: list[ExtractedNumber] = []
+
+    def overlaps(start: int, end: int) -> bool:
+        return any(start < right and end > left for left, right in occupied)
+
+    for match in _COPULA_RE.finditer(text):
+        found = _magnitude_at(text, match.end(), allow_bare=True)
+        if found is None:
+            continue
+        mag_start, mag_end, value, unit = found
+        raw_start = match.start("cue")
+        if overlaps(raw_start, mag_end):
+            continue
+        raw_text = text[raw_start:mag_end].strip()
+        if not quote_in_submission(raw_text, text):
+            continue
+        clause = _clause_containing(text, raw_start, mag_end)
+        bound = _bind_phrase(match.group("cue"), rubric, clause, unit)
+        if bound is None:
+            continue
+        if _remember_stated(numbers, assigned_keys, bound, raw_text, value, unit):
+            occupied.append((raw_start, mag_end))
+
+    for match in _MAGNITUDE_RE.finditer(text):
+        if overlaps(match.start(), match.end()):
+            continue
+        parsed = _parse_pure(match.group(0))
+        if parsed is None:
+            continue
+        value, unit = parsed
+        clause = _clause_containing(text, match.start(), match.end())
+        if "=" in clause:
+            continue
+        window_start = _clause_start(text, match.start())
+        local = text[window_start:match.start()]
+        bound = _bind_phrase(local, rubric, clause, unit)
+        if bound is None and _synonym_symbol(_stems(local)) is None:
+            bound = _bind_by_unit(unit, rubric, clause)
+        if bound is None:
+            continue
+        raw_text = match.group(0).strip()
+        if not quote_in_submission(raw_text, text):
+            continue
+        if _remember_stated(numbers, assigned_keys, bound, raw_text, value, unit):
+            occupied.append((match.start(), match.end()))
+    return numbers
+
+
+def _remember_stated(
+    numbers: list[ExtractedNumber],
+    assigned_keys: set[str],
+    bound: tuple[str, str | None],
+    raw_text: str,
+    value: float,
+    unit: str | None,
+) -> bool:
+    quantity, checkpoint_id = bound
+    key = quantity_key(quantity)
+    if key in assigned_keys and checkpoint_id is None:
+        return False
+    if any(
+        quantity_key(item.quantity) == key and item.checkpoint_id == checkpoint_id
+        for item in numbers
+    ):
+        return False
+    numbers.append(
+        ExtractedNumber(
+            checkpoint_id=checkpoint_id,
+            quantity=quantity,
+            raw_text=raw_text,
+            value=value,
+            unit=unit,
+            normalized_value=value,
+            normalized_unit=unit,
+        )
+    )
+    return True
+
+
+def _magnitude_at(
+    text: str,
+    pos: int,
+    *,
+    allow_bare: bool,
+) -> tuple[int, int, float, str | None] | None:
+    while pos < len(text) and text[pos] in " \t":
+        pos += 1
+    window = text[pos : pos + 48]
+    match = _MAGNITUDE_RE.match(window)
+    if match is None and allow_bare:
+        match = re.match(_NUM_WORD, window)
+    if match is None:
+        return None
+    parsed = _parse_pure(match.group(0))
+    if parsed is None:
+        return None
+    value, unit = parsed
+    return pos, pos + len(match.group(0)), value, unit
+
+
+def _bind_phrase(
+    phrase: str,
+    rubric: Rubric,
+    clause: str,
+    unit: str | None,
+) -> tuple[str, str | None] | None:
+    phrase_stems = _stems(phrase)
+    if not phrase_stems:
+        return None
+    synonym = _synonym_symbol(phrase_stems)
+    scored: list[tuple[float, str, str]] = []
+    for checkpoint in rubric.checkpoints:
+        for expected in checkpoint.expected_values:
+            if not _units_compatible(unit, expected.unit):
+                continue
+            quantity_stems = _stems(expected.quantity)
+            score = 0.0
+            synonym_hit = synonym is not None and quantity_key(synonym) == quantity_key(
+                expected.quantity
+            )
+            if synonym_hit:
+                score += 3
+            head_hit = bool(quantity_stems) and quantity_stems[0] in phrase_stems
+            if head_hit:
+                score += 2 + len(set(quantity_stems) & set(phrase_stems))
+            if head_hit or synonym_hit or len(quantity_stems) <= 1:
+                score += len((set(phrase_stems) & set(_stems(checkpoint.title))) - _STOP_STEMS)
+            if score > 0:
+                scored.append((score, expected.quantity, checkpoint.id))
+    if not scored:
+        return None
+    scored.sort(key=lambda item: item[0], reverse=True)
+    top = scored[0][0]
+    winners = [item for item in scored if item[0] == top]
+    quantities = {item[1] for item in winners}
+    if len(quantities) != 1:
+        return None
+    quantity = winners[0][1]
+    ids = {item[2] for item in winners}
+    if len(ids) == 1:
+        return quantity, ids.pop()
+    return quantity, _pick_checkpoint(quantity, clause, rubric)
+
+
+def _bind_by_unit(
+    unit: str | None,
+    rubric: Rubric,
+    clause: str,
+) -> tuple[str, str | None] | None:
+    kind = _unit_kind(unit)
+    if kind in {"bare", "other"}:
+        return None
+    options: list[tuple[str, str]] = []
+    for checkpoint in rubric.checkpoints:
+        for expected in checkpoint.expected_values:
+            if _unit_kind(expected.unit) != kind:
+                continue
+            options.append((expected.quantity, checkpoint.id))
+    quantities = {quantity for quantity, _checkpoint_id in options}
+    if len(quantities) != 1:
+        return None
+    quantity = options[0][0]
+    ids = {checkpoint_id for _quantity, checkpoint_id in options}
+    if len(ids) == 1:
+        return quantity, ids.pop()
+    return quantity, _pick_checkpoint(quantity, clause, rubric)
+
+
+def _pick_checkpoint(quantity: str, clause: str, rubric: Rubric) -> str | None:
+    key = quantity_key(quantity)
+    hits = [
+        checkpoint
+        for checkpoint in rubric.checkpoints
+        if any(quantity_key(expected.quantity) == key for expected in checkpoint.expected_values)
+    ]
+    if len(hits) == 1:
+        return hits[0].id
+    scored = [
+        (
+            _context_score(clause, f"{checkpoint.title} {checkpoint.expected_formula or ''}"),
+            checkpoint.id,
+        )
+        for checkpoint in hits
+    ]
+    scored.sort(key=lambda item: item[0], reverse=True)
+    if len(scored) >= 2 and scored[0][0] > scored[1][0] and scored[0][0] > 0:
+        return scored[0][1]
+    return None
+
+
+def _context_score(clause: str, reference: str) -> float:
+    left = set(_stems(clause)) - _STOP_STEMS
+    right = set(_stems(reference)) - _STOP_STEMS
+    if not left or not right:
+        return 0.0
+    return float(len(left & right))
+
+
+def _units_compatible(written: str | None, canonical: str | None) -> bool:
+    kind = _unit_kind(written)
+    expected = _unit_kind(canonical)
+    if kind == "bare" or expected in {"bare", "other"}:
+        return True
+    if kind == "other":
+        return True
+    if kind == "percent" and expected == "share":
+        return True
+    if kind == "share" and expected == "percent":
+        return True
+    return kind == expected
+
+
+def _unit_kind(text: str | None) -> str:
+    if text is None or text.strip() == "":
+        return "bare"
+    classified = _classify(text)
+    if classified.kind in {"money", "percent", "share"}:
+        return classified.kind
+    if re.search(r"шт|штук|человек|чел|бутыл|работник", text, re.IGNORECASE):
+        return "count"
+    return "other"
+
+
+def _synonym_symbol(stems: list[str]) -> str | None:
+    folded = set(stems)
+    for needles, symbol in _SYNONYMS:
+        if all(needle in folded for needle in needles):
+            return symbol
+    return None
+
+
+def _stems(text: str) -> list[str]:
+    tokens = re.findall(r"[A-Za-zА-Яа-яЁё0-9′']+", text.casefold().replace("ё", "е"))
+    return [_stem(token) for token in tokens if token]
+
+
+def _stem(token: str) -> str:
+    word = token.replace("ь", "")
+    for suffix in _STEM_SUFFIXES:
+        if len(word) - len(suffix) >= 3 and word.endswith(suffix):
+            return word[: -len(suffix)]
+    return word
+
+
+def _clause_containing(text: str, start: int, end: int) -> str:
+    return text[_clause_start(text, start) : _clause_end(text, end)]
+
+
+def _clause_start(text: str, pos: int) -> int:
+    index = pos
+    while index > 0:
+        index -= 1
+        if _is_clause_boundary(text, index):
+            return index + 1
+    return 0
+
+
+def _clause_end(text: str, pos: int) -> int:
+    index = pos
+    while index < len(text):
+        if _is_clause_boundary(text, index):
+            return index
+        index += 1
+    return len(text)
+
+
+def _is_clause_boundary(text: str, index: int) -> bool:
+    char = text[index]
+    if char in "\n;!?":
+        return True
+    if char == "." and not _abbrev_dot(text, index) and not _decimal_sep(text, index):
+        return True
+    if char == "," and not _decimal_sep(text, index):
+        return True
+    return False
+
+
+def _abbrev_dot(text: str, index: int) -> bool:
+    if text[index] != ".":
+        return False
+    start = index
+    while start > 0 and text[start - 1].isalpha():
+        start -= 1
+    word = text[start:index].casefold()
+    if word not in {
+        "тыс",
+        "млн",
+        "млрд",
+        "руб",
+        "шт",
+        "коп",
+        "чел",
+        "т",
+        "д",
+        "проц",
+    }:
+        return False
+    nxt = index + 1
+    while nxt < len(text) and text[nxt] in " \t":
+        nxt += 1
+    # ``шт. Выручка`` starts the next sentence. ``тыс. руб`` does not.
+    if nxt < len(text) and text[nxt].isupper():
+        return False
+    return True
+
+
+def _decimal_sep(text: str, index: int) -> bool:
+    if text[index] not in ".,":
+        return False
+    return (
+        index > 0
+        and text[index - 1].isdigit()
+        and index + 1 < len(text)
+        and text[index + 1].isdigit()
+    )
 
 
 def _eq_spans(text: str, start: int, end: int) -> list[tuple[int, int]]:
@@ -636,19 +1393,49 @@ def _trim(text: str, start: int, end: int) -> tuple[int, int]:
 
 def _parse_pure(part: str) -> tuple[float, str | None] | None:
     match = _PURE_RE.match(part.strip())
-    if match is None:
+    if match is not None:
+        unit = match.group("unit").strip()
+        if unit and not _is_unit(_without_parens(unit)):
+            return None
+        raw_unit = match.group("unit")
+        glued = raw_unit and not raw_unit[:1].isspace()
+        if glued and not raw_unit.startswith("%") and not raw_unit.startswith("("):
+            # ``2P`` is implicit multiplication, not a number with a unit.
+            return None
+        number = float(match.group("num").replace(",", "."))
+        if match.group("sign") == "-":
+            number = -number
+        return number, unit or None
+    return _parse_scaled_pure(part)
+
+
+def _without_parens(text: str) -> str:
+    return text.replace("(", " ").replace(")", " ")
+
+
+def _parse_scaled_pure(part: str) -> tuple[float, str | None] | None:
+    """A scale or currency word may sit before the number, or in parentheses."""
+
+    text = part.strip()
+    if re.search(r"[=*/+\[\]]", text):
         return None
-    unit = match.group("unit").strip()
-    if unit and not _is_unit(unit):
+    nums = list(re.finditer(r"[-+]?\d+(?:[.,]\d+)?", text))
+    if len(nums) != 1:
         return None
-    raw_unit = match.group("unit")
-    if raw_unit and not raw_unit[:1].isspace() and not raw_unit.startswith("%"):
-        # ``2P`` is implicit multiplication, not a number with a unit.
+    rest = (text[: nums[0].start()] + " " + text[nums[0].end() :]).strip()
+    if rest and not _is_scale_currency_or_count(rest):
         return None
-    number = float(match.group("num").replace(",", "."))
-    if match.group("sign") == "-":
-        number = -number
-    return number, unit or None
+    number = float(nums[0].group(0).replace(",", ".").replace("+", ""))
+    return number, rest or None
+
+
+def _is_scale_currency_or_count(text: str) -> bool:
+    folded = _without_parens(text)
+    if _money_scale(folded) is not None:
+        return True
+    if _PERCENT_RE.search(folded):
+        return True
+    return re.search(r"шт|штук|человек|чел|бутыл|работник", folded, re.IGNORECASE) is not None
 
 
 def _is_unit(text: str) -> bool:
@@ -746,14 +1533,24 @@ def _expression_continues(text: str, begin: int, end: int, nxt: int) -> bool:
         return False
     char = text[nxt]
     prev = text[end - 1] if end > begin else ""
+    has_number = any(char.isdigit() for char in text[begin:end])
     if char.isdigit():
-        return prev in _OPERATORS or prev == "("
+        if prev in _OPERATORS or prev == "(":
+            return True
+        # ``тыс. 12`` and ``млн руб. 2``: the scale word comes before the number.
+        if not has_number and (prev == "." or _ends_with_unit(text[begin:end])):
+            return True
+        return False
     if char in _OPERATORS or char in "(%)":
         return True
     if char.isascii() and char.isalpha() and prev in _OPERATORS | set("("):
         return True
     if prev.isdigit() or prev == "%":
         return _match_unit_word(text, nxt) is not None or _match_loose_unit(text, nxt) is not None
+    # ``12 руб. тыс.``: a known scale word may follow the currency.
+    scale_follows = _match_unit_word(text, nxt) is not None
+    if scale_follows and (prev == "." or _ends_with_unit(text[begin:end])):
+        return True
     return False
 
 
