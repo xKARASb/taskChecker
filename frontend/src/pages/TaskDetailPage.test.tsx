@@ -124,6 +124,47 @@ describe("TaskDetailPage", () => {
     expect(rubricCalls).toBeGreaterThan(1);
   });
 
+  it("picks up a submission that arrives while the rubric is still a draft", async () => {
+    let submissionCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const path = String(url);
+        if (path.endsWith("/rubric")) {
+          return jsonResponse(200, {
+            ...readyRubric,
+            approved: false,
+            approved_at: null,
+            edited: false,
+            rubric_revision: 1,
+          });
+        }
+        if (path.endsWith("/submissions")) {
+          submissionCalls += 1;
+          if (submissionCalls === 1) return jsonResponse(200, []);
+          return jsonResponse(200, [
+            {
+              id: "sub-wait",
+              student_name: "Пётр",
+              created_at: "2026-12-18T09:00:00Z",
+              status: "queued",
+              score: null,
+              max_score: 5,
+              waiting_for_rubric: true,
+            },
+          ]);
+        }
+        return jsonResponse(200, task);
+      }),
+    );
+
+    renderPage();
+    expect(await screen.findByText("Пока нет работ.")).toBeInTheDocument();
+    expect(await screen.findByText("1 работа ожидает подтверждения критериев")).toBeInTheDocument();
+    expect(screen.getByText("Ожидает подтверждения критериев")).toBeInTheDocument();
+    expect(submissionCalls).toBeGreaterThan(1);
+  });
+
   it("asks the server to rebuild the rubric", async () => {
     const user = userEvent.setup();
     let rebuilt = false;
