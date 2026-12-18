@@ -360,3 +360,8 @@ class TaskGradingInput(_Contract):
     ecf_policy: ECFPolicy = ECFPolicy.FULL_SCORE
     score_decimals: int = Field(default=2, ge=0, le=6)
     rubric: Rubric | None = None
+    rubric_revision: int = Field(
+        default=1,
+        ge=1,
+        description="Draft of the rubric this grade is for. Part of the grading cache key.",
+    )

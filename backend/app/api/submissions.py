@@ -17,6 +17,7 @@ from app.api.deps import get_current_teacher
 from app.api.grading_jobs import grade_submission
 from app.api.schemas import (
     CriterionOut,
+    RegradeAccepted,
     StudentSubmissionOut,
     SubmissionCreate,
     SubmissionQueued,
@@ -24,6 +25,7 @@ from app.api.schemas import (
     TeacherSubmissionOut,
 )
 from app.db.models import Submission, Task, Teacher
+from app.db.rubric_store import find_rubric
 from app.db.session import get_db
 from app.grading.contracts import ErrorKind, FinalReport, SubmissionStatus
 
@@ -108,7 +110,16 @@ def _score(submission: Submission) -> float | None:
     return submission.grading_result.final_score
 
 
-def _student_view(submission: Submission, task: Task) -> StudentSubmissionOut:
+def _rubric_approved(db: Session, task: Task) -> bool:
+    row = find_rubric(db, task.id, task.version)
+    return row is not None and row.approved
+
+
+def _waiting(submission: Submission, approved: bool) -> bool:
+    return submission.status is SubmissionStatus.PENDING and not approved
+
+
+def _student_view(submission: Submission, task: Task, *, approved: bool) -> StudentSubmissionOut:
     report = _report(submission)
     show = submission.status in {SubmissionStatus.GRADED, SubmissionStatus.NEEDS_MANUAL_REVIEW}
     visible = report if show else None
@@ -119,6 +130,7 @@ def _student_view(submission: Submission, task: Task) -> StudentSubmissionOut:
         max_score=task.max_score,
         feedback=_feedback_text(visible),
         criteria=_criteria(visible),
+        waiting_for_rubric=_waiting(submission, approved),
     )
 
 
@@ -168,7 +180,8 @@ def create_submission(
     db.add(submission)
     db.commit()
     db.refresh(submission)
-    background_tasks.add_task(grade_submission, submission.id)
+    if _rubric_approved(db, task):
+        background_tasks.add_task(grade_submission, submission.id)
     return SubmissionQueued(id=submission.id, access_token=submission.access_token or "")
 
 
@@ -188,7 +201,8 @@ def get_student_submission(
     task = db.get(Task, submission.task_id)
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
-    return _student_view(submission, task)
+    approved = _rubric_approved(db, task)
+    return _student_view(submission, task, approved=approved)
 
 
 @router.get("/tasks/{task_id}/submissions", response_model=list[TeacherSubmissionListItem])
@@ -200,6 +214,7 @@ def list_task_submissions(
     """Submissions for a task the caller owns, newest first."""
 
     task = _owned_task(db, teacher, task_id)
+    approved = _rubric_approved(db, task)
     rows = db.scalars(
         select(Submission)
         .where(Submission.task_id == task.id)
@@ -213,6 +228,7 @@ def list_task_submissions(
             status=_public_status(row.status),
             score=_score(row),
             max_score=task.max_score,
+            waiting_for_rubric=_waiting(row, approved),
         )
         for row in rows
     ]
@@ -231,3 +247,29 @@ def get_teacher_submission(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
     task = _owned_task(db, teacher, submission.task_id)
     return _teacher_view(submission, task)
+
+
+@router.post(
+    "/submissions/{submission_id}/regrade",
+    response_model=RegradeAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def regrade_submission(
+    submission_id: UUID,
+    teacher: Annotated[Teacher, Depends(get_current_teacher)],
+    db: Annotated[Session, Depends(get_db)],
+    background_tasks: BackgroundTasks,
+) -> RegradeAccepted:
+    """Queue the submission again. Grading starts only when the rubric is approved."""
+
+    submission = db.get(Submission, submission_id)
+    if submission is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
+    task = _owned_task(db, teacher, submission.task_id)
+    submission.status = SubmissionStatus.PENDING
+    submission.normalized_hash = None
+    submission.grading_result_id = None
+    db.commit()
+    if _rubric_approved(db, task):
+        background_tasks.add_task(grade_submission, submission.id)
+    return RegradeAccepted(id=submission.id, status="queued")

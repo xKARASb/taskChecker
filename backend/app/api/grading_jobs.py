@@ -15,8 +15,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import get_settings
 from app.db.grading_cache import SqlGradingCache, result_id
 from app.db.models import GradingResult, RubricJob, RubricJobStatus, Submission, Task
-from app.db.rubric_store import get_or_build_rubric
-from app.grading.contracts import SubmissionStatus, TaskGradingInput
+from app.db.models import Rubric as RubricRow
+from app.db.rubric_store import find_rubric, get_or_build_rubric
+from app.grading.contracts import Rubric, SubmissionStatus, TaskGradingInput
 from app.grading.normalizer import NormalizationFailed
 from app.grading.pipeline import run_pipeline
 from app.llm.base import LLMProvider, ModelRole
@@ -48,11 +49,16 @@ def remember_rubric_job(
     task_version: int,
     status: RubricJobStatus,
     error: str | None,
+    rubric_revision: int | None = None,
 ) -> None:
-    """Insert or update the job row. A missing task is ignored."""
+    """Insert or update the job row. A missing task is ignored.
+
+    ``rubric_revision`` is the draft this build will store. Omit it to keep the
+    revision already on the job.
+    """
 
     try:
-        _upsert_job(session_factory(), task_id, task_version, status, error)
+        _upsert_job(session_factory(), task_id, task_version, status, error, rubric_revision)
     except IntegrityError:
         logger.info("rubric job skipped; task %s is not in this database", task_id)
     except Exception:
@@ -95,6 +101,8 @@ async def _run_rubric_build(task_id: UUID, task_version: int) -> None:
         task = session.get(Task, task_id)
         if task is None or task.version != task_version:
             return
+        job = _find_job(session, task_id, task_version)
+        revision = job.rubric_revision if job is not None else 1
         text = task.text
         reference = task.reference_solution
         max_score = task.max_score
@@ -110,8 +118,17 @@ async def _run_rubric_build(task_id: UUID, task_version: int) -> None:
         reference_solution=reference,
         max_score=max_score,
         guidelines=guidelines,
+        rubric_revision=revision,
     )
     if result.rubric is None or result.needs_manual_review:
+        if _stored_rubric(factory, task_id, task_version) is not None:
+            remember_rubric_job(
+                task_id=task_id,
+                task_version=task_version,
+                status=RubricJobStatus.READY,
+                error=None,
+            )
+            return
         remember_rubric_job(
             task_id=task_id,
             task_version=task_version,
@@ -135,17 +152,30 @@ async def _grade_submission(submission_id: UUID) -> None:
             return
         if submission.status not in {SubmissionStatus.PENDING, SubmissionStatus.GRADING}:
             return
-        submission.status = SubmissionStatus.GRADING
-        session.commit()
         task = session.get(Task, submission.task_id)
         if task is None:
             return
+        rubric_row = find_rubric(session, task.id, task.version)
+        if rubric_row is None or not rubric_row.approved:
+            if submission.status is not SubmissionStatus.PENDING:
+                submission.status = SubmissionStatus.PENDING
+                session.commit()
+            return
+        revision = rubric_row.rubric_revision
+        try:
+            rubric = Rubric.model_validate(rubric_row.body)
+        except Exception:
+            submission.status = SubmissionStatus.FAILED
+            session.commit()
+            return
+        submission.status = SubmissionStatus.GRADING
+        session.commit()
         student_text = submission.text
         task_id = task.id
         version = task.version
         fields = _task_fields(task)
-    reused = _reuse_identical(factory, task_id, version, student_text, submission_id)
-    if reused is not None:
+    reused = _reuse_identical(factory, task_id, version, revision, student_text, submission_id)
+    if reused is not None and _revision_still_approved(factory, task_id, version, revision):
         _set_submission(
             submission_id,
             status=reused[0],
@@ -153,27 +183,7 @@ async def _grade_submission(submission_id: UUID) -> None:
             grading_result_id=reused[2],
         )
         return
-    settings = get_settings()
     provider = grading_provider()
-    built = await get_or_build_rubric(
-        factory,
-        task_id=task_id,
-        task_version=version,
-        provider=provider,
-        model=settings.model_name(ModelRole.STRONG),
-        task_text=fields["text"],
-        reference_solution=fields["reference_solution"],
-        max_score=fields["max_score"],
-        guidelines=fields["guidelines"],
-    )
-    if built.rubric is None or built.needs_manual_review:
-        _set_submission(
-            submission_id,
-            status=SubmissionStatus.NEEDS_MANUAL_REVIEW,
-            normalized_hash=None,
-            grading_result_id=None,
-        )
-        return
     grading_input = TaskGradingInput(
         task_id=task_id,
         version=version,
@@ -186,7 +196,8 @@ async def _grade_submission(submission_id: UUID) -> None:
         tolerance_rel=fields["tolerance_rel"],
         ecf_policy=fields["ecf_policy"],
         score_decimals=fields["score_decimals"],
-        rubric=built.rubric,
+        rubric=rubric,
+        rubric_revision=revision,
     )
     try:
         outcome = await run_pipeline(
@@ -196,6 +207,15 @@ async def _grade_submission(submission_id: UUID) -> None:
             cache=SqlGradingCache(factory),
         )
     except NormalizationFailed:
+        if not _revision_still_approved(factory, task_id, version, revision):
+            _set_submission(
+                submission_id,
+                status=SubmissionStatus.PENDING,
+                normalized_hash=None,
+                grading_result_id=None,
+                clear_grade=True,
+            )
+            return
         _set_submission(
             submission_id,
             status=SubmissionStatus.NEEDS_MANUAL_REVIEW,
@@ -203,10 +223,20 @@ async def _grade_submission(submission_id: UUID) -> None:
             grading_result_id=None,
         )
         return
+    if not _revision_still_approved(factory, task_id, version, revision):
+        _set_submission(
+            submission_id,
+            status=SubmissionStatus.PENDING,
+            normalized_hash=None,
+            grading_result_id=None,
+            clear_grade=True,
+        )
+        return
     stored_id = result_id(
         factory,
         task_id=task_id,
         task_version=version,
+        rubric_revision=revision,
         normalized_hash=outcome.normalized_hash,
     )
     status = (
@@ -240,10 +270,11 @@ def _reuse_identical(
     factory: sessionmaker[Session],
     task_id: UUID,
     task_version: int,
+    rubric_revision: int,
     text: str,
     submission_id: UUID,
 ) -> tuple[SubmissionStatus, str, UUID] | None:
-    """Same text already graded for this task version: reuse the report, no LLM."""
+    """Same text already graded for this rubric revision: reuse the report, no LLM."""
 
     with factory() as session:
         previous = session.scalar(
@@ -254,6 +285,7 @@ def _reuse_identical(
                 Submission.text == text,
                 Submission.id != submission_id,
                 GradingResult.task_version == task_version,
+                GradingResult.rubric_revision == rubric_revision,
             )
             .order_by(Submission.created_at.asc())
             .limit(1)
@@ -273,6 +305,7 @@ def _set_submission(
     status: SubmissionStatus,
     normalized_hash: str | None,
     grading_result_id: UUID | None,
+    clear_grade: bool = False,
 ) -> None:
     factory = session_factory()
     with factory() as session:
@@ -280,11 +313,32 @@ def _set_submission(
         if submission is None:
             return
         submission.status = status
-        if normalized_hash is not None:
-            submission.normalized_hash = normalized_hash
-        if grading_result_id is not None:
-            submission.grading_result_id = grading_result_id
+        if clear_grade:
+            submission.normalized_hash = None
+            submission.grading_result_id = None
+        else:
+            if normalized_hash is not None:
+                submission.normalized_hash = normalized_hash
+            if grading_result_id is not None:
+                submission.grading_result_id = grading_result_id
         session.commit()
+
+
+def _stored_rubric(
+    factory: sessionmaker[Session], task_id: UUID, task_version: int
+) -> RubricRow | None:
+    with factory() as session:
+        return find_rubric(session, task_id, task_version)
+
+
+def _revision_still_approved(
+    factory: sessionmaker[Session],
+    task_id: UUID,
+    task_version: int,
+    rubric_revision: int,
+) -> bool:
+    row = _stored_rubric(factory, task_id, task_version)
+    return row is not None and row.approved and row.rubric_revision == rubric_revision
 
 
 def _upsert_job(
@@ -293,6 +347,7 @@ def _upsert_job(
     task_version: int,
     status: RubricJobStatus,
     error: str | None,
+    rubric_revision: int | None,
 ) -> None:
     with factory() as session:
         job = _find_job(session, task_id, task_version)
@@ -303,11 +358,14 @@ def _upsert_job(
                     task_version=task_version,
                     status=status,
                     error=_clip(error),
+                    rubric_revision=1 if rubric_revision is None else rubric_revision,
                 )
             )
         else:
             job.status = status
             job.error = _clip(error)
+            if rubric_revision is not None:
+                job.rubric_revision = rubric_revision
         try:
             session.commit()
         except IntegrityError:
@@ -317,6 +375,8 @@ def _upsert_job(
                 raise
             raced.status = status
             raced.error = _clip(error)
+            if rubric_revision is not None:
+                raced.rubric_revision = rubric_revision
             session.commit()
 
 

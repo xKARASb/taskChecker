@@ -6,7 +6,8 @@ The submission service owns HTTP and ORM. It maps a task row to
 
 1. Raises ``ValueError`` if ``task.rubric`` is missing.
 2. ``normalize_submission`` with the fast model.
-3. ``normalized_submission_hash``. On a cache hit, return the stored report.
+3. ``normalized_submission_hash``. On a cache hit for this rubric revision,
+   return the stored report.
 4. ``grade_deterministic``, then ``grade_logic``, then ``arbitrate``.
 5. ``cache.put`` the report. A duplicate key keeps the existing row.
 
@@ -33,9 +34,16 @@ from app.llm.base import LLMProvider, ModelRole
 
 
 class GradingCache(Protocol):
-    """Lookup stored reports by task version and normalized-submission hash."""
+    """Lookup stored reports by task version, rubric revision, and submission hash."""
 
-    def get(self, *, task_id: UUID, task_version: int, normalized_hash: str) -> FinalReport | None:
+    def get(
+        self,
+        *,
+        task_id: UUID,
+        task_version: int,
+        rubric_revision: int,
+        normalized_hash: str,
+    ) -> FinalReport | None:
         """Return a stored report, or None on a miss."""
 
     def put(
@@ -43,6 +51,7 @@ class GradingCache(Protocol):
         *,
         task_id: UUID,
         task_version: int,
+        rubric_revision: int,
         normalized_hash: str,
         report: FinalReport,
     ) -> None:
@@ -85,7 +94,12 @@ async def run_pipeline(
     )
     digest = normalized_submission_hash(normalized)
     if cache is not None:
-        cached = cache.get(task_id=task.task_id, task_version=task.version, normalized_hash=digest)
+        cached = cache.get(
+            task_id=task.task_id,
+            task_version=task.version,
+            rubric_revision=task.rubric_revision,
+            normalized_hash=digest,
+        )
         if cached is not None:
             return PipelineResult(report=cached, normalized_hash=digest)
 
@@ -119,10 +133,16 @@ async def run_pipeline(
         cache.put(
             task_id=task.task_id,
             task_version=task.version,
+            rubric_revision=task.rubric_revision,
             normalized_hash=digest,
             report=report,
         )
-        stored = cache.get(task_id=task.task_id, task_version=task.version, normalized_hash=digest)
+        stored = cache.get(
+            task_id=task.task_id,
+            task_version=task.version,
+            rubric_revision=task.rubric_revision,
+            normalized_hash=digest,
+        )
         if stored is not None:
             report = stored
     return PipelineResult(report=report, normalized_hash=digest)

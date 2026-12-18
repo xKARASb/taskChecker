@@ -127,7 +127,12 @@ class Task(Base):
 
 
 class Rubric(Base):
-    """Cached Stage 1 document for one task version. Not recomputed per submission."""
+    """Cached Stage 1 document for one task version. Not recomputed per submission.
+
+    ``approved`` is false until the teacher accepts this draft. ``edited`` is true
+    after a teacher PUT. ``rubric_revision`` starts at 1 and increases when the
+    body is replaced, so grading cache rows from an older draft are not reused.
+    """
 
     __tablename__ = "rubrics"
     __table_args__ = (UniqueConstraint("task_id", "task_version", name="uq_rubrics_task_version"),)
@@ -140,6 +145,16 @@ class Rubric(Base):
     )
     task_version: Mapped[int] = mapped_column(Integer, nullable=False)
     body: Mapped[dict[str, Any]] = mapped_column(PortableJSON, nullable=False)
+    approved: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    edited: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    rubric_revision: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -183,6 +198,9 @@ class RubricJob(Base):
         server_default=RubricJobStatus.PENDING.value,
     )
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rubric_revision: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -194,13 +212,18 @@ class RubricJob(Base):
 
 
 class GradingResult(Base):
-    """Cache of a finished report. Key: task id + task version + normalized hash."""
+    """Cache of a finished report.
+
+    Key: task id + task version + rubric revision + normalized hash. A rubric
+    edit bumps ``rubric_revision`` and must not reuse the previous report.
+    """
 
     __tablename__ = "grading_results"
     __table_args__ = (
         UniqueConstraint(
             "task_id",
             "task_version",
+            "rubric_revision",
             "normalized_hash",
             name="uq_grading_results_cache",
         ),
@@ -213,6 +236,9 @@ class GradingResult(Base):
         nullable=False,
     )
     task_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    rubric_revision: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
     normalized_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     report: Mapped[dict[str, Any]] = mapped_column(PortableJSON, nullable=False)
     final_score: Mapped[float] = mapped_column(Float, nullable=False)

@@ -18,6 +18,7 @@ def schedule_rubric_build(
     task_id: UUID,
     task_version: int,
     background_tasks: BackgroundTasks | None = None,
+    rubric_revision: int | None = None,
 ) -> None:
     """Queue ``get_or_build_rubric`` for this task version.
 
@@ -31,6 +32,7 @@ def schedule_rubric_build(
         task_version=task_version,
         status=RubricJobStatus.PENDING,
         error=None,
+        rubric_revision=rubric_revision,
     )
     if background_tasks is not None:
         background_tasks.add_task(run_rubric_build, task_id, task_version)

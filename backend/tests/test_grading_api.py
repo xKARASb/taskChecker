@@ -197,6 +197,12 @@ def test_end_to_end_grades_with_the_real_stages(
     assert rubric.json()["status"] == "ready"
     assert rubric.json()["rubric"]["max_score"] == 3
     assert rubric.json()["error"] is None
+    assert rubric.json()["approved"] is False
+    assert rubric.json()["edited"] is False
+    assert rubric.json()["rubric_revision"] == 1
+    approved = client.post(f"/api/tasks/{task['id']}/rubric/approve", headers=_auth(token))
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["approved"] is True
     assert len(provider.calls) == 1
     assert provider.calls[0].model == "mock-strong"
 
@@ -216,6 +222,7 @@ def test_end_to_end_grades_with_the_real_stages(
     assert polled.status_code == 200, polled.text
     view = polled.json()
     assert view["status"] == "done"
+    assert view["waiting_for_rubric"] is False
     assert view["score"] == 3
     assert view["max_score"] == 3
     assert view["feedback"]
@@ -325,6 +332,11 @@ def test_grading_exceptions_do_not_fail_the_request(
     token = _register(client)
     created = client.post("/api/tasks", json=_task_body(), headers=_auth(token))
     share = created.json()["share_token"]
+    approved = client.post(
+        f"/api/tasks/{created.json()['id']}/rubric/approve",
+        headers=_auth(token),
+    )
+    assert approved.status_code == 200, approved.text
 
     async def explode(**kwargs: object) -> None:
         del kwargs

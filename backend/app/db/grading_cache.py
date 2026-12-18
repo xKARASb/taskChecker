@@ -15,16 +15,23 @@ from app.grading.contracts import FinalReport
 
 
 class SqlGradingCache:
-    """Reports keyed by ``(task_id, task_version, normalized_hash)``."""
+    """Reports keyed by ``(task_id, task_version, rubric_revision, normalized_hash)``."""
 
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
         self._session_factory = session_factory
 
-    def get(self, *, task_id: UUID, task_version: int, normalized_hash: str) -> FinalReport | None:
+    def get(
+        self,
+        *,
+        task_id: UUID,
+        task_version: int,
+        rubric_revision: int,
+        normalized_hash: str,
+    ) -> FinalReport | None:
         """Return a stored report, or None on a miss."""
 
         with self._session_factory() as session:
-            row = _find(session, task_id, task_version, normalized_hash)
+            row = _find(session, task_id, task_version, rubric_revision, normalized_hash)
             if row is None:
                 return None
             return FinalReport.model_validate(row.report)
@@ -34,18 +41,20 @@ class SqlGradingCache:
         *,
         task_id: UUID,
         task_version: int,
+        rubric_revision: int,
         normalized_hash: str,
         report: FinalReport,
     ) -> None:
         """Insert the report. If the cache key already exists, keep the stored row."""
 
         with self._session_factory() as session:
-            if _find(session, task_id, task_version, normalized_hash) is not None:
+            if _find(session, task_id, task_version, rubric_revision, normalized_hash) is not None:
                 return
             session.add(
                 GradingResult(
                     task_id=task_id,
                     task_version=task_version,
+                    rubric_revision=rubric_revision,
                     normalized_hash=normalized_hash,
                     report=report.model_dump(mode="json"),
                     final_score=report.final_score,
@@ -63,12 +72,13 @@ def result_id(
     *,
     task_id: UUID,
     task_version: int,
+    rubric_revision: int,
     normalized_hash: str,
 ) -> UUID | None:
     """Primary key of the cached report, if one is stored."""
 
     with session_factory() as session:
-        row = _find(session, task_id, task_version, normalized_hash)
+        row = _find(session, task_id, task_version, rubric_revision, normalized_hash)
         if row is None:
             return None
         return row.id
@@ -78,12 +88,14 @@ def _find(
     session: Session,
     task_id: UUID,
     task_version: int,
+    rubric_revision: int,
     normalized_hash: str,
 ) -> GradingResult | None:
     return session.scalar(
         select(GradingResult).where(
             GradingResult.task_id == task_id,
             GradingResult.task_version == task_version,
+            GradingResult.rubric_revision == rubric_revision,
             GradingResult.normalized_hash == normalized_hash,
         )
     )

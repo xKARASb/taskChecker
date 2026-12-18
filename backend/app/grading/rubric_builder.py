@@ -27,6 +27,7 @@ from sympy import simplify, solve
 
 from app.grading.contracts import Checkpoint, CheckpointType, ExpectedValue, Rubric
 from app.grading.deterministic import _FormulaError, _parse_formula, quantity_key
+from app.grading.rubric_validation import formula_issues, structural_issues
 from app.llm.base import LLMProvider, ModelRole
 from app.llm.structured import complete_structured
 
@@ -889,65 +890,17 @@ def _formula_symbols(checkpoint: Checkpoint) -> set[str]:
 
 
 def _structural_error(checkpoints: list[Checkpoint]) -> str | None:
-    ids = [checkpoint.id for checkpoint in checkpoints]
-    if len(ids) != len(set(ids)):
-        duplicated = sorted({item for item in ids if ids.count(item) > 1})
-        return f"checkpoint ids must be unique, duplicated {duplicated}"
-    position = {checkpoint.id: index for index, checkpoint in enumerate(checkpoints)}
-    for checkpoint in checkpoints:
-        for dependency in _clean_labels(checkpoint.depends_on):
-            if dependency == checkpoint.id:
-                return f"{checkpoint.id} depends on itself"
-            dependency_index = position.get(dependency)
-            own_index = position[checkpoint.id]
-            if dependency_index is None or dependency_index >= own_index:
-                return (
-                    f"{checkpoint.id}: depends_on must name earlier checkpoints only "
-                    f"(no forward references or cycles), unknown {[dependency]}"
-                )
-        if _has_cycle(checkpoint.id, checkpoints):
-            return f"{checkpoint.id}: depends_on contains a cycle"
-    return None
-
-
-def _has_cycle(start: str, checkpoints: list[Checkpoint]) -> bool:
-    """Defensive walk. Edges already point only at earlier ids, which is a DAG."""
-
-    by_id = {checkpoint.id: checkpoint for checkpoint in checkpoints}
-    visiting: set[str] = set()
-    visited: set[str] = set()
-
-    def walk(checkpoint_id: str) -> bool:
-        if checkpoint_id in visiting:
-            return True
-        if checkpoint_id in visited or checkpoint_id not in by_id:
-            return False
-        visiting.add(checkpoint_id)
-        for dependency in by_id[checkpoint_id].depends_on:
-            if walk(dependency):
-                return True
-        visiting.remove(checkpoint_id)
-        visited.add(checkpoint_id)
-        return False
-
-    return walk(start)
+    issues = structural_issues(checkpoints)
+    if not issues:
+        return None
+    return issues[0].message
 
 
 def _formula_error(checkpoints: list[Checkpoint]) -> str | None:
-    for checkpoint in checkpoints:
-        texts: list[tuple[str, str]] = []
-        formula = checkpoint.expected_formula
-        if formula is not None and formula.strip():
-            texts.append(("expected_formula", formula))
-        for alternative in checkpoint.alternative_formulas:
-            if alternative.strip():
-                texts.append(("alternative_formulas", alternative))
-        for label, text in texts:
-            try:
-                _parse_formula(text)
-            except _FormulaError as exc:
-                return f"{checkpoint.id}: {label} is not sympy-parsable ({exc})"
-    return None
+    issues = formula_issues(checkpoints)
+    if not issues:
+        return None
+    return issues[0].message
 
 
 def _rescale(checkpoints: list[Checkpoint], target: float) -> list[Checkpoint]:

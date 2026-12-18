@@ -313,6 +313,7 @@ class StudentSubmissionOut(BaseModel):
     max_score: float
     feedback: str | None
     criteria: list[CriterionOut] | None
+    waiting_for_rubric: bool = False
 
 
 class TeacherSubmissionListItem(BaseModel):
@@ -322,6 +323,12 @@ class TeacherSubmissionListItem(BaseModel):
     status: str
     score: float | None
     max_score: float
+    waiting_for_rubric: bool = False
+
+
+class RegradeAccepted(BaseModel):
+    id: UUID
+    status: str = "queued"
 
 
 class TeacherSubmissionOut(BaseModel):
@@ -342,3 +349,12 @@ class RubricStatusOut(BaseModel):
     status: str
     rubric: Rubric | None
     error: str | None
+    approved: bool
+    approved_at: datetime | None
+    edited: bool
+    rubric_revision: int
+
+
+class RubricIssueOut(BaseModel):
+    path: str
+    message: str
