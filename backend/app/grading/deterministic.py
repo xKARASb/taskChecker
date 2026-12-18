@@ -42,9 +42,16 @@ score. Formula-only checkpoints still need a matching formula under both
 policies. An explicit extracted number is never replaced by a formula.
 
 Error carried forward: walk checkpoints in rubric order. If a dependency is
-numerically wrong, but this step's value is what the expected formula or a
-listed alternative yields from the student's own intermediate values, set
-``method_correct=True``,
+numerically wrong, evaluate this step's expected formula (and any listed
+alternative) on the student's own earlier values — the numbers measured for
+``depends_on`` quantities, not the reference values. That includes a multi-hop
+chain and a dependency whose own number came from a wrong formula. A later
+checkpoint that reuses a quantity name does not overwrite the dependency's
+value. When the formula defines a different symbol than ``expected_values``,
+the defined symbol's value is still this step's result. When a dependency's
+reference number was baked into an otherwise numeric formula, and that
+quantity is not already a symbol in the formula, the student's number replaces
+that reference. If the student's result matches, set ``method_correct=True``,
 ``numeric_correct=False``, ``status=methodologically_correct`` (the ECF
 outcome), and ``cascade_from`` to those dependency ids. ``ecf_policy=full_score``
 awards ``deterministic_points``. ``ecf_policy=zero`` awards 0. Do not award
@@ -287,6 +294,13 @@ def grade_deterministic(
     for number in normalized.numbers:
         student_values[quantity_key(number.quantity)] = number.normalized_value
 
+    quantity_names = [
+        expected.quantity
+        for checkpoint in rubric.checkpoints
+        for expected in checkpoint.expected_values
+    ]
+    checkpoints_by_id = {checkpoint.id: checkpoint for checkpoint in rubric.checkpoints}
+    measured: dict[str, dict[str, float]] = {}
     rows: list[CheckpointDeterministicResult] = []
     by_id: dict[str, CheckpointDeterministicResult] = {}
     for checkpoint in rubric.checkpoints:
@@ -298,6 +312,9 @@ def grade_deterministic(
                 normalized=normalized,
                 student_values=student_values,
                 by_id=by_id,
+                checkpoints_by_id=checkpoints_by_id,
+                measured=measured,
+                quantity_names=quantity_names,
                 tolerance_abs=tolerance_abs,
                 tolerance_rel=tolerance_rel,
                 ecf_policy=ecf_policy,
@@ -352,6 +369,9 @@ def _grade_checkpoint(
     normalized: NormalizedSubmission,
     student_values: dict[str, float],
     by_id: dict[str, CheckpointDeterministicResult],
+    checkpoints_by_id: dict[str, Checkpoint],
+    measured: dict[str, dict[str, float]],
+    quantity_names: list[str],
     tolerance_abs: float | None,
     tolerance_rel: float | None,
     ecf_policy: ECFPolicy,
@@ -359,6 +379,9 @@ def _grade_checkpoint(
 ) -> CheckpointDeterministicResult:
     points = deterministic_points(checkpoint)
     abs_tol, rel_tol = _tolerances(checkpoint, tolerance_abs, tolerance_rel)
+    # Snapshot before this step's own answer overwrites a quantity name shared
+    # with an earlier checkpoint.
+    prior_values = dict(student_values)
     measurements = _measurements(
         checkpoint,
         normalized.numbers,
@@ -369,6 +392,11 @@ def _grade_checkpoint(
         rel_tol,
         numeric_formula_policy,
     )
+    measured[checkpoint.id] = {
+        quantity_key(item.quantity): item.student
+        for item in measurements
+        if item.student is not None
+    }
     for item in measurements:
         if item.student is not None:
             student_values[quantity_key(item.quantity)] = item.student
@@ -387,11 +415,22 @@ def _grade_checkpoint(
         for dep_id in checkpoint.depends_on
         if by_id[dep_id].numeric_correct is False
     ]
+    carried_values = dict(prior_values)
+    # The step's own answer must not be substituted back into its formula.
+    # Dependency values are restored afterwards, including when this step
+    # reuses a dependency's quantity name.
+    for item in measurements:
+        carried_values.pop(quantity_key(item.quantity), None)
+    for dep_id in checkpoint.depends_on:
+        carried_values.update(measured.get(dep_id, {}))
     ecf = _error_carried_forward(
         checkpoint,
         measurements,
-        student_values=student_values,
+        student_values=carried_values,
         dep_wrong=dep_wrong,
+        checkpoints_by_id=checkpoints_by_id,
+        measured=measured,
+        quantity_names=quantity_names,
         abs_tol=abs_tol,
         rel_tol=rel_tol,
     )
@@ -425,6 +464,11 @@ def _grade_checkpoint(
             checkpoint,
             measurements,
             student_values=student_values,
+            carried_values=carried_values,
+            dep_wrong=dep_wrong,
+            checkpoints_by_id=checkpoints_by_id,
+            measured=measured,
+            quantity_names=quantity_names,
             abs_tol=abs_tol,
             rel_tol=rel_tol,
         )
@@ -587,6 +631,9 @@ def _error_carried_forward(
     *,
     student_values: dict[str, float],
     dep_wrong: list[str],
+    checkpoints_by_id: dict[str, Checkpoint],
+    measured: dict[str, dict[str, float]],
+    quantity_names: list[str],
     abs_tol: float | None,
     rel_tol: float | None,
 ) -> bool:
@@ -594,11 +641,206 @@ def _error_carried_forward(
         return False
     if all(item.matches_reference for item in measurements):
         return False
-    targets = [quantity_key(item.quantity) for item in measurements]
+    targets = [_formula_symbol(item.quantity) for item in measurements]
     return any(
-        _predictions_match(measurements, formula, student_values, targets, abs_tol, rel_tol)
-        for formula in _accepted_formulas(checkpoint)
+        _predictions_match(
+            measurements,
+            formula,
+            student_values,
+            targets,
+            abs_tol,
+            rel_tol,
+            quantity_names,
+        )
+        for formula in _formulas_with_carried_literals(
+            checkpoint,
+            dep_wrong=dep_wrong,
+            checkpoints_by_id=checkpoints_by_id,
+            measured=measured,
+            quantity_names=quantity_names,
+            abs_tol=abs_tol,
+            rel_tol=rel_tol,
+        )
     )
+
+
+def _formulas_with_carried_literals(
+    checkpoint: Checkpoint,
+    *,
+    dep_wrong: list[str],
+    checkpoints_by_id: dict[str, Checkpoint],
+    measured: dict[str, dict[str, float]],
+    quantity_names: list[str],
+    abs_tol: float | None,
+    rel_tol: float | None,
+) -> list[str]:
+    """Accepted formulas, plus copies that swap baked-in dependency results.
+
+    A numeric side sometimes contains the reference value of an earlier
+    quantity instead of its symbol (``40*40 - 30*80``). Substituting the
+    student's own number is the same evaluation as a symbolic formula. Only a
+    fully numeric side is rewritten, and only for a reference value that
+    belongs to exactly one dependency quantity.
+    """
+
+    formulas = _accepted_formulas(checkpoint)
+    pairs = _carried_literal_pairs(
+        checkpoint,
+        dep_wrong=dep_wrong,
+        checkpoints_by_id=checkpoints_by_id,
+        measured=measured,
+        abs_tol=abs_tol,
+        rel_tol=rel_tol,
+    )
+    if not pairs:
+        return formulas
+    rewritten: list[str] = []
+    seen = set(formulas)
+    for formula in formulas:
+        if not _rhs_is_numeric(formula, quantity_names):
+            continue
+        active = [
+            (reference, student)
+            for reference, student, symbol in pairs
+            if not _symbol_in_text(formula, symbol, quantity_names)
+        ]
+        carried = _transplant_literals(formula, active)
+        if carried and carried not in seen:
+            seen.add(carried)
+            rewritten.append(carried)
+    return formulas + rewritten
+
+
+def _carried_literal_pairs(
+    checkpoint: Checkpoint,
+    *,
+    dep_wrong: list[str],
+    checkpoints_by_id: dict[str, Checkpoint],
+    measured: dict[str, dict[str, float]],
+    abs_tol: float | None,
+    rel_tol: float | None,
+) -> list[tuple[float, float, str]]:
+    wrong = set(dep_wrong)
+    references: list[float] = []
+    candidates: list[tuple[float, float, str]] = []
+    seen_student: dict[str, float] = {}
+    for dep_id in checkpoint.depends_on:
+        dep = checkpoints_by_id[dep_id]
+        got = measured.get(dep_id, {})
+        for expected in dep.expected_values:
+            key = quantity_key(expected.quantity)
+            student = got.get(key)
+            if student is None:
+                continue
+            references.append(expected.value)
+            if key in seen_student and _same_literal(student, seen_student[key]):
+                # The same reading was reused for a later checkpoint that
+                # shares the quantity name. Keep the earlier result only.
+                continue
+            seen_student.setdefault(key, student)
+            if dep_id not in wrong:
+                continue
+            if _within(student, expected.value, abs_tol, rel_tol):
+                continue
+            candidates.append((expected.value, student, _formula_symbol(expected.quantity)))
+    pairs: list[tuple[float, float, str]] = []
+    for reference, student, symbol in candidates:
+        clashes = sum(1 for other in references if _same_literal(reference, other))
+        if clashes == 1:
+            pairs.append((reference, student, symbol))
+    return pairs
+
+
+def _symbol_in_text(formula: str, symbol: str, names: list[str]) -> bool:
+    try:
+        parsed = _parse_formula(_protect_quantities(formula, names))
+    except _FormulaError:
+        return False
+    return symbol in {str(sym) for sym in parsed.expr.free_symbols}
+
+
+def _rhs_is_numeric(formula: str, names: list[str]) -> bool:
+    try:
+        parsed = _parse_formula(_protect_quantities(formula, names))
+    except _FormulaError:
+        return False
+    side = parsed.rhs if parsed.rhs is not None else parsed.expr
+    return not side.free_symbols
+
+
+_LITERAL_RE = re.compile(r"(?<![\w.])(-?\d+(?:\.\d+)?)(?![\w.])")
+
+
+def _transplant_literals(formula: str, pairs: list[tuple[float, float]]) -> str | None:
+    def replace(match: re.Match[str]) -> str:
+        if _literal_is_exponent(formula, match.start()):
+            return match.group(0)
+        value = float(match.group(0))
+        hits = [student for reference, student in pairs if _same_literal(value, reference)]
+        if len(hits) != 1:
+            return match.group(0)
+        return _format_number(hits[0])
+
+    rewritten = _LITERAL_RE.sub(replace, formula)
+    if rewritten == formula:
+        return None
+    return rewritten
+
+
+def _literal_is_exponent(formula: str, start: int) -> bool:
+    index = start - 1
+    while index >= 0 and formula[index].isspace():
+        index -= 1
+    return index >= 1 and formula[index] == "*" and formula[index - 1] == "*"
+
+
+def _same_literal(left: float, right: float) -> bool:
+    scale = max(1.0, abs(left), abs(right))
+    return abs(left - right) <= 1e-8 * scale
+
+
+def _format_number(value: float) -> str:
+    if abs(value - round(value)) <= 1e-9:
+        return str(int(round(value)))
+    return f"{value:.12g}"
+
+
+def _formula_symbol(name: str) -> str:
+    """Symbol used inside a parsed formula for a quantity name."""
+
+    return quantity_key(name).replace(",", "").replace(";", "")
+
+
+def _protect_quantities(formula: str, names: list[str]) -> str:
+    """Turn multi-word quantity names into one symbol before parsing."""
+
+    ordered = sorted(
+        {name.strip() for name in names if name and name.strip()},
+        key=len,
+        reverse=True,
+    )
+    for name in ordered:
+        symbol = _formula_symbol(name)
+        if symbol == name:
+            continue
+        formula = re.sub(
+            rf"(?<![\w]){re.escape(name)}(?![\w])",
+            symbol,
+            formula,
+            flags=re.IGNORECASE,
+        )
+    return formula
+
+
+def _symbol_values(student_values: dict[str, float], names: list[str]) -> dict[str, float]:
+    values = dict(student_values)
+    for key, value in student_values.items():
+        values[_formula_symbol(key)] = value
+    for name in names:
+        key = quantity_key(name)
+        if key in student_values:
+            values[_formula_symbol(name)] = student_values[key]
+    return values
 
 
 def _predictions_match(
@@ -608,15 +850,16 @@ def _predictions_match(
     targets: list[str],
     abs_tol: float | None,
     rel_tol: float | None,
+    quantity_names: list[str] | None = None,
 ) -> bool:
-    predicted = _predictions(formula, student_values, targets)
+    predicted = _predictions(formula, student_values, targets, quantity_names)
     if not predicted:
         return False
     saw_carried = False
     for item in measurements:
         if item.student is None:
             return False
-        key = quantity_key(item.quantity)
+        key = _formula_symbol(item.quantity)
         options = predicted.get(key, [])
         literal = item.literal if item.literal is not None else item.student
         matches_prediction = literal is not None and any(
@@ -634,19 +877,33 @@ def _propagate_signed_carry(
     measurements: list[_Measurement],
     *,
     student_values: dict[str, float],
+    carried_values: dict[str, float],
+    dep_wrong: list[str],
+    checkpoints_by_id: dict[str, Checkpoint],
+    measured: dict[str, dict[str, float]],
+    quantity_names: list[str],
     abs_tol: float | None,
     rel_tol: float | None,
 ) -> None:
     """Store a worded magnitude as its signed value when that is what carried forward."""
 
-    targets = [quantity_key(item.quantity) for item in measurements]
-    for formula in _accepted_formulas(checkpoint):
-        predicted = _predictions(formula, student_values, targets)
+    targets = [_formula_symbol(item.quantity) for item in measurements]
+    formulas = _formulas_with_carried_literals(
+        checkpoint,
+        dep_wrong=dep_wrong,
+        checkpoints_by_id=checkpoints_by_id,
+        measured=measured,
+        quantity_names=quantity_names,
+        abs_tol=abs_tol,
+        rel_tol=rel_tol,
+    )
+    for formula in formulas:
+        predicted = _predictions(formula, carried_values, targets, quantity_names)
         for item in measurements:
             if item.literal is None or item.direction is None:
                 continue
             signed = item.direction * abs(item.literal)
-            options = predicted.get(quantity_key(item.quantity), [])
+            options = predicted.get(_formula_symbol(item.quantity), [])
             literal_ok = any(_within(item.literal, guess, abs_tol, rel_tol) for guess in options)
             signed_ok = any(_within(signed, guess, abs_tol, rel_tol) for guess in options)
             if signed_ok and not literal_ok:
@@ -1025,25 +1282,35 @@ def _predictions(
     formula: str,
     student_values: dict[str, float],
     targets: list[str],
+    quantity_names: list[str] | None = None,
 ) -> dict[str, list[float]]:
     """Values of ``targets`` implied by applying ``formula`` to student intermediates.
 
     The student's own answer for a target is not substituted back in, so a tautology
     cannot mark the step carried-forward. A bare expression (no ``=``) is the
-    predicted value of the single target it does not mention.
+    predicted value of the single target it does not mention. When the formula
+    defines some other symbol, that symbol's value is also the prediction for
+    the single expected quantity the formula does not name.
     """
 
+    names = quantity_names or []
+    if quantity_names is None:
+        values = student_values
+        protected = formula
+    else:
+        values = _symbol_values(student_values, names)
+        protected = _protect_quantities(formula, names)
     try:
-        parsed = _parse_formula(formula)
+        parsed = _parse_formula(protected)
     except _FormulaError:
         return {}
     out: dict[str, list[float]] = {}
     for target_name in targets:
         target = Symbol(target_name)
         needed = [sym for sym in parsed.expr.free_symbols if sym != target]
-        if any(str(sym) not in student_values for sym in needed):
+        if any(str(sym) not in values for sym in needed):
             continue
-        subs = {sym: student_values[str(sym)] for sym in needed}
+        subs = {sym: values[str(sym)] for sym in needed}
         try:
             reduced = parsed.expr.subs(subs)
             if not parsed.is_equation:
@@ -1063,7 +1330,50 @@ def _predictions(
             continue
         if numbers:
             out[target_name] = numbers
+    output, defined = _defined_value(parsed, values)
+    # Only the carried-forward path passes quantity names. Reading a missing
+    # number from a student equation must not treat an input symbol as the
+    # defined output.
+    if (
+        quantity_names is not None
+        and output
+        and defined
+        and len(targets) == 1
+        and targets[0] != output
+        and targets[0] not in out
+    ):
+        out[targets[0]] = defined
     return out
+
+
+def _defined_value(
+    parsed: _ParsedFormula,
+    values: dict[str, float],
+) -> tuple[str | None, list[float]]:
+    """Value of a single symbol defined by one side of an equation."""
+
+    lhs = parsed.lhs
+    rhs = parsed.rhs
+    if lhs is None or rhs is None:
+        return None, []
+    if isinstance(rhs, Symbol) and not isinstance(lhs, Symbol):
+        lhs, rhs = rhs, lhs
+    if not isinstance(lhs, Symbol):
+        return None, []
+    output = str(lhs)
+    needed = [sym for sym in rhs.free_symbols if sym != lhs]
+    if any(str(sym) not in values for sym in needed):
+        return output, []
+    try:
+        reduced = rhs.subs({sym: values[str(sym)] for sym in needed})
+    except Exception:
+        return output, []
+    if reduced.free_symbols:
+        return output, []
+    number = _real_float(reduced)
+    if number is None:
+        return output, []
+    return output, [number]
 
 
 def _as_list(solutions: object) -> list[object]:

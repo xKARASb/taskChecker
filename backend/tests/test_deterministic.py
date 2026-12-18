@@ -800,6 +800,176 @@ def test_ecf_follows_a_listed_alternative_method() -> None:
     assert zeroed.checkpoints[1].score == 0
 
 
+def test_ecf_evaluates_the_formula_symbol_against_the_quantity_name() -> None:
+    rubric = _rubric(
+        _numeric("base", "B", 50),
+        _numeric(
+            "mass",
+            "масса",
+            500,
+            score=2,
+            depends_on=["base"],
+            formula="M = m * B",
+        ),
+    )
+    result = _grade(
+        rubric,
+        [_number("m", 10), _number("B", 40), _number("масса", 400)],
+    )
+    mass = result.checkpoints[1]
+    assert result.checkpoints[0].status is StepStatus.INCORRECT
+    assert mass.status is StepStatus.METHODOLOGICALLY_CORRECT
+    assert mass.method_correct is True
+    assert mass.numeric_correct is False
+    assert mass.cascade_from == ["base"]
+    assert mass.score == 2
+
+
+def test_ecf_multi_hop_uses_the_carried_value_not_the_reference() -> None:
+    rubric = _rubric(
+        _numeric("q", "Q", 480, formula="Q = FC/(P - AVC)"),
+        _numeric(
+            "tr",
+            "TR",
+            19200,
+            score=2,
+            depends_on=["q"],
+            formula="TR = P * Q",
+        ),
+        _numeric(
+            "tax",
+            "T",
+            1920,
+            score=2,
+            depends_on=["tr"],
+            formula="T = TR / 10",
+        ),
+    )
+    result = _grade(
+        rubric,
+        [
+            _number("FC", 12000),
+            _number("P", 40),
+            _number("AVC", 15),
+            _number("Q", 300, checkpoint_id="q"),
+            _number("TR", 12000, checkpoint_id="tr"),
+            _number("T", 1200, checkpoint_id="tax"),
+        ],
+        [ExtractedFormula(checkpoint_id="q", expression="Q = FC/P")],
+    )
+    quantity, revenue, tax = result.checkpoints
+    assert quantity.numeric_correct is False
+    assert quantity.formula_correct is False
+    assert revenue.status is StepStatus.METHODOLOGICALLY_CORRECT
+    assert revenue.cascade_from == ["q"]
+    assert revenue.score == 2
+    assert tax.status is StepStatus.METHODOLOGICALLY_CORRECT
+    assert tax.cascade_from == ["tr"]
+    assert tax.score == 2
+    assert tax.numeric_correct is False
+
+
+def test_ecf_keeps_the_dependency_when_the_quantity_name_is_reused() -> None:
+    rubric = _rubric(
+        _numeric("be", "Q", 480),
+        _numeric(
+            "target",
+            "Q",
+            680,
+            score=2,
+            depends_on=["be"],
+            formula="Q_target = Q + 200",
+        ),
+    )
+    result = _grade(
+        rubric,
+        [
+            _number("Q", 460, checkpoint_id="be"),
+            _number("Q", 660, checkpoint_id="target"),
+        ],
+    )
+    target = result.checkpoints[1]
+    assert result.checkpoints[0].status is StepStatus.INCORRECT
+    assert target.status is StepStatus.METHODOLOGICALLY_CORRECT
+    assert target.cascade_from == ["be"]
+    assert target.score == 2
+    assert target.numeric_correct is False
+
+
+def test_ecf_replaces_a_reference_baked_into_a_numeric_formula() -> None:
+    rubric = _rubric(
+        _numeric("wage", "W", 30),
+        _numeric("employment", "L", 80, depends_on=["wage"]),
+        _numeric(
+            "fund",
+            "изменение фонда оплаты",
+            -800,
+            depends_on=["wage", "employment"],
+            formula="изменение фонда оплаты = 40*40 - 30*80",
+        ),
+    )
+    result = _grade(
+        rubric,
+        [
+            _number("W", 30, checkpoint_id="wage"),
+            _number("L", 70, checkpoint_id="employment"),
+            _number("изменение фонда оплаты", -500, checkpoint_id="fund"),
+        ],
+    )
+    fund = result.checkpoints[2]
+    assert result.checkpoints[1].status is StepStatus.INCORRECT
+    assert fund.status is StepStatus.METHODOLOGICALLY_CORRECT
+    assert fund.method_correct is True
+    assert fund.numeric_correct is False
+    assert fund.cascade_from == ["employment"]
+    assert fund.score == 1
+
+
+def test_ecf_does_not_rewrite_a_coefficient_of_a_symbol() -> None:
+    rubric = _rubric(
+        _numeric("price", "P", 2),
+        _numeric(
+            "quantity",
+            "Q",
+            96,
+            score=2,
+            depends_on=["price"],
+            formula="Q = 100 - 2*P",
+        ),
+    )
+    carried = _grade(
+        rubric,
+        [_number("P", 5, checkpoint_id="price"), _number("Q", 90, checkpoint_id="quantity")],
+    )
+    assert carried.checkpoints[1].status is StepStatus.METHODOLOGICALLY_CORRECT
+    assert carried.checkpoints[1].score == 2
+    assert carried.checkpoints[1].cascade_from == ["price"]
+
+    # 100 - 5*5 = 75 would be the result of rewriting the slope. 75 is not credit.
+    not_carried = _grade(
+        rubric,
+        [_number("P", 5, checkpoint_id="price"), _number("Q", 75, checkpoint_id="quantity")],
+    )
+    assert not_carried.checkpoints[1].status is StepStatus.INCORRECT
+    assert not_carried.checkpoints[1].cascade_from == []
+
+
+def test_ecf_zero_policy_scores_a_carried_symbol_mismatch_as_zero() -> None:
+    rubric = _rubric(
+        _numeric("base", "B", 50),
+        _numeric("mass", "масса", 500, depends_on=["base"], formula="M = m * B"),
+    )
+    result = _grade(
+        rubric,
+        [_number("m", 10), _number("B", 40), _number("масса", 400)],
+        ecf_policy=ZERO,
+    )
+    mass = result.checkpoints[1]
+    assert mass.status is StepStatus.METHODOLOGICALLY_CORRECT
+    assert mass.score == 0
+    assert mass.cascade_from == ["base"]
+
+
 def _economics_case(name: str) -> dict:
     path = Path(__file__).resolve().parent / "fixtures" / "economics" / name
     return json.loads(path.read_text(encoding="utf-8"))
