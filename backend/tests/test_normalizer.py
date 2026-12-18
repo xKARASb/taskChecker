@@ -840,3 +840,28 @@ async def test_scale_word_replaces_the_same_number_without_the_word() -> None:
     kept = _by_quantity(scaled)["TR"]
     assert kept.value == pytest.approx(19.2)
     assert kept.normalized_value == pytest.approx(19200)
+
+    pre_scaled = MockLLMProvider(
+        script=[
+            _payload(
+                numbers=[
+                    _number(
+                        checkpoint_id="tr",
+                        quantity="TR",
+                        raw_text="19,2 тыс. руб.",
+                        value=19200,
+                        unit="руб.",
+                    )
+                ]
+            )
+        ]
+    )
+    folded = await normalize_submission(
+        provider=pre_scaled,
+        student_text="Выручка в этой точке 19,2 тыс. руб.",
+        rubric=rubric,
+        model="fast",
+    )
+    once = _by_quantity(folded)["TR"]
+    assert once.value == pytest.approx(19.2)
+    assert once.normalized_value == pytest.approx(19200)

@@ -548,16 +548,28 @@ def _replace_unscaled(kept: list[ExtractedNumber], scanned: ExtractedNumber) -> 
 
 
 def _scale_corrects(model: ExtractedNumber, scanned: ExtractedNumber) -> bool:
-    """True when both wrote the same number and only the scan kept a scale word."""
+    """True when both quote the same digits and only the scan kept a scale word.
+
+    The model may leave the word out of ``raw_text`` or fold it into ``value``
+    before conversion runs again. Either way the scan, which converts the
+    written number once, is the one to keep.
+    """
 
     scanned_scale = _money_scale(scanned.raw_text)
     if scanned_scale is None or scanned_scale == 1.0:
         return False
-    if _money_scale(model.raw_text) is not None:
+    if _same_written_value(model.normalized_value, scanned.normalized_value):
         return False
-    if not _same_written_value(model.value, scanned.value):
-        return False
-    return not _same_written_value(model.normalized_value, scanned.normalized_value)
+    model_token = _num_token(model.raw_text)
+    scanned_token = _num_token(scanned.raw_text)
+    return model_token is not None and model_token == scanned_token
+
+
+def _num_token(text: str) -> str | None:
+    match = re.search(r"\d+(?:[.,]\d+)?", text)
+    if match is None:
+        return None
+    return match.group(0).replace(",", ".")
 
 
 def _preextract(
