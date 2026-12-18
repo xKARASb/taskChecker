@@ -29,6 +29,7 @@ async def get_or_build_rubric(
     reference_solution: str,
     max_score: float,
     guidelines: str | None = None,
+    rubric_revision: int = 1,
 ) -> RubricBuildResult:
     """Return the rubric for ``(task_id, task_version)``, building it at most once.
 
@@ -50,7 +51,7 @@ async def get_or_build_rubric(
     )
     if built.rubric is None:
         return built
-    saved = _save(session_factory, task_id, task_version, built.rubric)
+    saved = _save(session_factory, task_id, task_version, built.rubric, rubric_revision)
     return RubricBuildResult(rubric=saved, needs_manual_review=False)
 
 
@@ -66,11 +67,18 @@ def _load(
         return Rubric.model_validate(row.body)
 
 
+def find_rubric(session: Session, task_id: UUID, task_version: int) -> RubricRow | None:
+    """The stored rubric for this task version, if a build or a teacher edit saved one."""
+
+    return _find(session, task_id, task_version)
+
+
 def _save(
     session_factory: sessionmaker[Session],
     task_id: UUID,
     task_version: int,
     rubric: Rubric,
+    rubric_revision: int,
 ) -> Rubric:
     with session_factory() as session:
         existing = _find(session, task_id, task_version)
@@ -81,6 +89,10 @@ def _save(
                 task_id=task_id,
                 task_version=task_version,
                 body=rubric.model_dump(mode="json"),
+                approved=False,
+                approved_at=None,
+                edited=False,
+                rubric_revision=rubric_revision,
             )
         )
         try:

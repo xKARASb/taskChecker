@@ -1,9 +1,10 @@
 """Cache key for a normalized submission.
 
-The grading cache row is unique on ``(task_id, task_version, normalized_hash)``.
+The grading cache row is unique on
+``(task_id, task_version, rubric_revision, normalized_hash)``.
 Hash the normalized document, not the raw student text: equivalent extractions
-share a report, and a new rubric version misses the cache because the version
-is part of the row key.
+share a report. A new task version or a new rubric revision misses the cache
+because both are part of the row key.
 """
 
 import hashlib

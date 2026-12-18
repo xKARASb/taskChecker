@@ -79,6 +79,20 @@ def test_models_roundtrip_and_cache_key(session: Session) -> None:
     )
     with pytest.raises(IntegrityError):
         session.commit()
+    session.rollback()
+    session.add(
+        GradingResult(
+            task_id=task.id,
+            task_version=task.version,
+            rubric_revision=2,
+            normalized_hash="a" * 64,
+            report={"final_score": 2},
+            final_score=2,
+        )
+    )
+    session.commit()
+    stored = session.execute(text("select count(*) from grading_results")).scalar_one()
+    assert stored == 2
 
 
 def test_alembic_upgrade_and_downgrade(tmp_path: Path) -> None:

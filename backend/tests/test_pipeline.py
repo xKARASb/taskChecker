@@ -101,12 +101,19 @@ class _Cache:
         self.stored = stored
         self.gets = 0
         self.puts: list[FinalReport] = []
+        self.revisions: list[int] = []
 
     def get(
-        self, *, task_id: object, task_version: int, normalized_hash: str
+        self,
+        *,
+        task_id: object,
+        task_version: int,
+        rubric_revision: int,
+        normalized_hash: str,
     ) -> FinalReport | None:
         del task_id, task_version, normalized_hash
         self.gets += 1
+        self.revisions.append(rubric_revision)
         return self.stored
 
     def put(
@@ -114,10 +121,12 @@ class _Cache:
         *,
         task_id: object,
         task_version: int,
+        rubric_revision: int,
         normalized_hash: str,
         report: FinalReport,
     ) -> None:
         del task_id, task_version, normalized_hash
+        self.revisions.append(rubric_revision)
         self.puts.append(report)
         if self.stored is None:
             self.stored = report
@@ -231,6 +240,7 @@ async def test_cache_miss_runs_stages_and_stores_the_report(
     assert calls == {"normalize": 1, "deterministic": 1, "logic": 1, "arbitrate": 1}
     assert cache.puts == [result.report]
     assert result.report.final_score == 1
+    assert cache.revisions == [1, 1, 1]
 
 
 @pytest.mark.asyncio
@@ -296,8 +306,14 @@ async def test_duplicate_cache_put_keeps_the_stored_report(
     # path runs, then put restores the original row the way a duplicate key does.
     seen = {"get": 0}
 
-    def get(*, task_id: object, task_version: int, normalized_hash: str) -> FinalReport | None:
-        del task_id, task_version, normalized_hash
+    def get(
+        *,
+        task_id: object,
+        task_version: int,
+        rubric_revision: int,
+        normalized_hash: str,
+    ) -> FinalReport | None:
+        del task_id, task_version, rubric_revision, normalized_hash
         seen["get"] += 1
         if seen["get"] == 1:
             return None
@@ -307,10 +323,11 @@ async def test_duplicate_cache_put_keeps_the_stored_report(
         *,
         task_id: object,
         task_version: int,
+        rubric_revision: int,
         normalized_hash: str,
         report: FinalReport,
     ) -> None:
-        del task_id, task_version, normalized_hash, report
+        del task_id, task_version, rubric_revision, normalized_hash, report
         cache.puts.append(original)
 
     cache.get = get  # type: ignore[method-assign]
