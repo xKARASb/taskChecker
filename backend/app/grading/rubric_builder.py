@@ -12,6 +12,9 @@ of the ``Rubric`` contract so checkpoint scores can be rescaled before
 ``Rubric``'s exact-sum check. Fixable field slips are coerced. Unique ids,
 earlier-only ``depends_on`` (no cycles), and a failed rescale become
 ``needs_manual_review`` after one corrective attempt. Nothing partial is returned.
+Duplicate expected-quantity names are renamed in Python so one student number
+cannot satisfy two checkpoints. The distinct names are copied onto ``entities``,
+which is the list the normalizer already reads.
 """
 
 import math
@@ -96,6 +99,20 @@ _RUBRIC_SYSTEM_PROMPT = "\n".join(
         "after-minus-before difference, keep the signed value and still set direction.",
         "Изменение хранит модуль и направление, а не один отрицательный знак.",
         "",
+        "Each expected quantity needs its own key. One student number is graded for",
+        "one checkpoint only, so the same quantity string must not appear on two",
+        "checkpoints or twice inside one checkpoint. Prefer the symbol the reference",
+        "writes (Q, TR, L, P, m, OC). Leave that symbol unchanged when only one",
+        "checkpoint expects it. When two steps would share it, keep the symbol and",
+        "add a short suffix that names the object, person, or moment. Examples:",
+        "L_before and L_after, OC_A and OC_B, L_eq and L_min, Q_be and Q_target.",
+        "Do not replace a unique symbol with a long phrase or with the checkpoint id.",
+        "Do not use one shared phrase such as \"альтернативная стоимость\" for both.",
+        "Copy these same names into entities.",
+        "Символ из эталона оставляй как есть, если он один. Если символ общий,",
+        "добавь короткий суффикс: L_before и L_after, OC_A и OC_B.",
+        "Одно число студента не закрывает два критерия.",
+        "",
         "tolerance_abs and tolerance_rel are optional tolerance hints for that checkpoint.",
         "Set them only when this step needs a band other than the course default",
         "(money to the kopeck: tolerance_abs 0.01; a rough elasticity: tolerance_rel 0.01).",
@@ -126,8 +143,10 @@ _RUBRIC_SYSTEM_PROMPT = "\n".join(
         "common_mistakes: typical slips (forgot FC, treated MC as AC, wrong demand shift,",
         "percent vs fraction, тыс. руб. vs руб.).",
         "",
-        "entities: symbols and quantity names a later extractor should look for",
-        "(P, Q, TC, MC, MR, AC, FC, elasticity). Do not paste the full reference.",
+        "entities: every distinct expected quantity name, plus any other symbol a",
+        "later extractor should look for (P, Q, TC, MC, MR, AC, FC, elasticity).",
+        "Use the same strings as expected_values.quantity. Do not paste the full",
+        "reference. These names are the only notation the extractor is given.",
     ]
 )
 
@@ -330,9 +349,10 @@ def _assemble_rubric(
     if formula is not None:
         raise ValueError(formula)
     checkpoints = _rescale(checkpoints, task_max)
+    checkpoints, retired = _disambiguate_quantities(checkpoints)
     return Rubric(
         checkpoints=checkpoints,
-        entities=_clean_labels(draft.entities),
+        entities=_entity_labels(draft.entities, checkpoints, retired),
         max_score=task_max,
     )
 
@@ -1015,6 +1035,109 @@ def _clean_formulas(expected: str | None, alternatives: list[str]) -> list[str]:
         seen.add(text)
         cleaned.append(text)
     return cleaned
+
+
+def _disambiguate_quantities(
+    checkpoints: list[Checkpoint],
+) -> tuple[list[Checkpoint], set[str]]:
+    """Give every expected quantity a key the grader will not share.
+
+    ``quantity_key`` is the identity Stage 3 uses, so aliases (``P`` and
+    ``цена``) and repeated names are both split. The checkpoint id is the
+    suffix, which keeps the new name tied to that step.
+    """
+
+    indexed: list[tuple[int, int, str]] = []
+    for checkpoint_index, checkpoint in enumerate(checkpoints):
+        for value_index, expected in enumerate(checkpoint.expected_values):
+            indexed.append((checkpoint_index, value_index, quantity_key(expected.quantity)))
+    counts: dict[str, int] = {}
+    for _, _, key in indexed:
+        counts[key] = counts.get(key, 0) + 1
+    retired = {key for key, count in counts.items() if count > 1}
+    if not retired:
+        return checkpoints, retired
+
+    taken = {key for _, _, key in indexed if key not in retired}
+    renamed: dict[tuple[int, int], str] = {}
+    for checkpoint_index, value_index, key in indexed:
+        if key not in retired:
+            continue
+        stem = checkpoints[checkpoint_index].expected_values[value_index].quantity.strip()
+        suffix = _checkpoint_slug(checkpoints[checkpoint_index].id, checkpoint_index)
+        candidate = f"{stem}_{suffix}"
+        serial = 2
+        while _quantity_taken(candidate, taken, key):
+            candidate = f"{stem}_{suffix}_{serial}"
+            serial += 1
+            if serial > 100:
+                checkpoint_id = checkpoints[checkpoint_index].id
+                raise ValueError(
+                    f"{checkpoint_id}: could not give {stem!r} a distinct quantity name"
+                )
+        taken.add(quantity_key(candidate))
+        renamed[(checkpoint_index, value_index)] = candidate
+
+    updated: list[Checkpoint] = []
+    for checkpoint_index, checkpoint in enumerate(checkpoints):
+        values: list[ExpectedValue] = []
+        changed = False
+        for value_index, expected in enumerate(checkpoint.expected_values):
+            new_name = renamed.get((checkpoint_index, value_index))
+            if new_name is None:
+                values.append(expected)
+                continue
+            changed = True
+            values.append(expected.model_copy(update={"quantity": new_name}))
+        if changed:
+            updated.append(checkpoint.model_copy(update={"expected_values": values}))
+        else:
+            updated.append(checkpoint)
+    return updated, retired
+
+
+def _quantity_taken(candidate: str, taken: set[str], old_key: str) -> bool:
+    key = quantity_key(candidate)
+    return key == "" or key == old_key or key in taken
+
+
+def _checkpoint_slug(checkpoint_id: str, index: int) -> str:
+    slug = re.sub(r"[^0-9A-Za-z]+", "_", checkpoint_id.strip()).strip("_")
+    return slug or f"step{index + 1}"
+
+
+def _entity_labels(
+    draft: list[str],
+    checkpoints: list[Checkpoint],
+    retired: set[str],
+) -> list[str]:
+    """Entities the normalizer already lists, with every distinct quantity included.
+
+    A name that was split is dropped so the extractor is not told to look for
+    the shared key again.
+    """
+
+    labels: list[str] = []
+    seen: set[str] = set()
+
+    def add(label: str) -> None:
+        text = label.strip()
+        if text == "":
+            return
+        key = quantity_key(text)
+        if key == "" or key in seen:
+            return
+        seen.add(key)
+        labels.append(text)
+
+    for label in draft:
+        if quantity_key(label.strip()) in retired:
+            continue
+        add(label)
+    for checkpoint in checkpoints:
+        for expected in checkpoint.expected_values:
+            add(expected.quantity)
+    return labels
 
 
 def _clean_labels(labels: list[str]) -> list[str]:
