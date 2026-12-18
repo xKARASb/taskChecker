@@ -751,3 +751,92 @@ async def test_sentence_magnitudes_and_scale_words_in_any_position() -> None:
     assert by_quantity["VC"].normalized_value == pytest.approx(4000)
     assert by_quantity["B"].normalized_value == pytest.approx(2_000_000)
     assert by_quantity["G"].normalized_value == pytest.approx(3_000_000_000)
+
+
+@pytest.mark.asyncio
+async def test_scale_word_replaces_the_same_number_without_the_word() -> None:
+    rubric = Rubric(
+        max_score=2,
+        entities=["TR", "изменение фонда оплаты"],
+        checkpoints=[
+            Checkpoint(
+                id="tr",
+                title="Выручка",
+                type=CheckpointType.NUMERIC,
+                max_score=1,
+                expected_values=[ExpectedValue(quantity="TR", value=19200, unit="руб.")],
+            ),
+            Checkpoint(
+                id="fund",
+                title="Изменение фонда оплаты",
+                type=CheckpointType.NUMERIC,
+                max_score=1,
+                expected_values=[
+                    ExpectedValue(quantity="изменение фонда оплаты", value=-800, unit="руб.")
+                ],
+            ),
+        ],
+    )
+    student = "Выручка в этой точке 19,2 тыс. руб. Изменение фонда оплаты -0,8 тыс. руб."
+    provider = MockLLMProvider(
+        script=[
+            _payload(
+                numbers=[
+                    _number(
+                        checkpoint_id="tr",
+                        quantity="TR",
+                        raw_text="19,2",
+                        value=19.2,
+                        unit="руб.",
+                    ),
+                    _number(
+                        checkpoint_id="fund",
+                        quantity="изменение фонда оплаты",
+                        raw_text="-0,8",
+                        value=-0.8,
+                        unit="руб.",
+                    ),
+                ]
+            )
+        ]
+    )
+    result = await normalize_submission(
+        provider=provider,
+        student_text=student,
+        rubric=rubric,
+        model="fast",
+    )
+    by_quantity = _by_quantity(result)
+    revenue = by_quantity["TR"]
+    assert revenue.value == pytest.approx(19.2)
+    assert revenue.normalized_value == pytest.approx(19200)
+    assert revenue.checkpoint_id == "tr"
+    fund = by_quantity["изменение фонда оплаты"]
+    assert fund.value == pytest.approx(-0.8)
+    assert fund.normalized_value == pytest.approx(-800)
+    assert fund.checkpoint_id == "fund"
+
+    already_scaled = MockLLMProvider(
+        script=[
+            _payload(
+                numbers=[
+                    _number(
+                        checkpoint_id="tr",
+                        quantity="TR",
+                        raw_text="19,2 тыс. руб.",
+                        value=19.2,
+                        unit="тыс. руб.",
+                    )
+                ]
+            )
+        ]
+    )
+    scaled = await normalize_submission(
+        provider=already_scaled,
+        student_text="Выручка в этой точке 19,2 тыс. руб.",
+        rubric=rubric,
+        model="fast",
+    )
+    kept = _by_quantity(scaled)["TR"]
+    assert kept.value == pytest.approx(19.2)
+    assert kept.normalized_value == pytest.approx(19200)

@@ -16,8 +16,10 @@ number, after it, and on either side of руб. Those spans are merged with the
 model's numbers and formulas. An explicit ``name = value`` assignment replaces
 a model number for the same quantity. A stated magnitude fills a quantity the
 assignment did not set, and can be tagged to one checkpoint when several
-share a name. A number whose ``raw_text`` is not an exact substring of the
-submission is dropped, and so is a claim whose ``quote`` is not. Regex
+share a name. When the scan and the model wrote the same number but only the
+scan kept тыс./млн/млрд, the scan's converted value replaces the model number.
+A number whose ``raw_text`` is not an exact substring of the submission is
+dropped, and so is a claim whose ``quote`` is not. Regex
 formulas are slices of the submission, so they pass the same check.
 
 Unit conversion is applied again in Python when the written unit and the
@@ -485,9 +487,11 @@ def _merge_scanned_numbers(
     """Assignments override the model. A stated magnitude fills a gap.
 
     An explicit ``name = value`` scan replaces a model number for that quantity
-    when the written value differs. A sentence magnitude does not replace the
-    model, but it is kept when it carries a different value or a checkpoint the
-    model number does not already occupy.
+    when the written value differs. A sentence magnitude stays alongside the
+    model when it carries a different value or a checkpoint the model number
+    does not already occupy. The one replacement is a scale word: the same
+    written number, with тыс./млн/млрд only in the scan, so the converted value
+    is the one that is kept.
     """
 
     groups: dict[str, list[ExtractedNumber]] = {}
@@ -518,6 +522,8 @@ def _merge_scanned_numbers(
             continue
         if same and any(item.checkpoint_id == number.checkpoint_id for item in same):
             continue
+        if _replace_unscaled(kept, number):
+            continue
         if any(
             quantity_key(item.quantity) == key and item.checkpoint_id == number.checkpoint_id
             for item in kept
@@ -525,6 +531,33 @@ def _merge_scanned_numbers(
             continue
         kept.append(number)
     return kept
+
+
+def _replace_unscaled(kept: list[ExtractedNumber], scanned: ExtractedNumber) -> bool:
+    """Replace a model number that dropped тыс./млн/млрд from this written value."""
+
+    replaced = False
+    key = quantity_key(scanned.quantity)
+    for index, item in enumerate(kept):
+        if quantity_key(item.quantity) != key or not _scale_corrects(item, scanned):
+            continue
+        checkpoint_id = scanned.checkpoint_id or item.checkpoint_id
+        kept[index] = scanned.model_copy(update={"checkpoint_id": checkpoint_id})
+        replaced = True
+    return replaced
+
+
+def _scale_corrects(model: ExtractedNumber, scanned: ExtractedNumber) -> bool:
+    """True when both wrote the same number and only the scan kept a scale word."""
+
+    scanned_scale = _money_scale(scanned.raw_text)
+    if scanned_scale is None or scanned_scale == 1.0:
+        return False
+    if _money_scale(model.raw_text) is not None:
+        return False
+    if not _same_written_value(model.value, scanned.value):
+        return False
+    return not _same_written_value(model.normalized_value, scanned.normalized_value)
 
 
 def _preextract(
