@@ -436,7 +436,9 @@ async def test_retry_uses_the_valid_reply() -> None:
         model="fast",
     )
     assert len(provider.calls) == 2
-    assert result.numbers == []
+    assert result.numbers[0].quantity == "profit"
+    assert result.numbers[0].value == 10
+    assert result.numbers[0].raw_text == "Прибыль равна 10 руб."
     assert [claim.quote for claim in result.claims] == ["Прибыль равна 10 руб."]
     assert result.claims[0].checkpoint_id is None
 
@@ -614,3 +616,138 @@ async def test_assignment_keeps_its_unit_when_the_model_borrows_a_later_percent(
     assert deflator.value == 115
     assert deflator.normalized_value == 115
     assert _by_quantity(result)["Inf"].normalized_value == pytest.approx(0.15)
+
+
+async def _scan(student: str, rubric: Rubric) -> NormalizedSubmission:
+    provider = MockLLMProvider(default="{}")
+    return await normalize_submission(
+        provider=provider,
+        student_text=student,
+        rubric=rubric,
+        model="fast",
+    )
+
+
+@pytest.mark.asyncio
+async def test_operand_is_not_an_assignment_and_a_chain_binds_both() -> None:
+    rubric = Rubric(
+        max_score=2,
+        entities=["q1", "q2"],
+        checkpoints=[
+            Checkpoint(
+                id="out",
+                title="Выпуск фирм",
+                type=CheckpointType.NUMERIC,
+                max_score=2,
+                expected_values=[
+                    ExpectedValue(quantity="q1", value=1),
+                    ExpectedValue(quantity="q2", value=1),
+                ],
+            )
+        ],
+    )
+    result = await _scan("Условие 28 - 2*q1 - q2 = 4. В симметрии q1 = q2 = 8.", rubric)
+    by_quantity = _by_quantity(result)
+    assert by_quantity["q1"].value == 8
+    assert by_quantity["q2"].value == 8
+    assert all(number.value != 4 for number in result.numbers)
+
+
+@pytest.mark.asyncio
+async def test_prime_and_repeated_symbol_bind_to_different_quantities() -> None:
+    rubric = Rubric(
+        max_score=2,
+        entities=["m"],
+        checkpoints=[
+            Checkpoint(
+                id="m0",
+                title="Начальный денежный мультипликатор",
+                type=CheckpointType.NUMERIC,
+                max_score=1,
+                expected_values=[ExpectedValue(quantity="денежный мультипликатор", value=1)],
+                expected_formula="m = 1/rr",
+            ),
+            Checkpoint(
+                id="m1",
+                title="Новый денежный мультипликатор",
+                type=CheckpointType.NUMERIC,
+                max_score=1,
+                expected_values=[ExpectedValue(quantity="новый денежный мультипликатор", value=1)],
+                expected_formula="m = 1/new_rr",
+            ),
+        ],
+    )
+    primed = await _scan("Мультипликатор m = 1/rr = 10. Новый мультипликатор m' = 8.", rubric)
+    by_prime = _by_quantity(primed)
+    assert by_prime["денежный мультипликатор"].value == 10
+    assert by_prime["новый денежный мультипликатор"].value == 8
+    repeated = await _scan("Сначала m = 1/rr = 10. Затем m = 1/0,125 = 8.", rubric)
+    by_repeat = _by_quantity(repeated)
+    assert by_repeat["денежный мультипликатор"].value == 10
+    assert by_repeat["новый денежный мультипликатор"].value == 8
+
+
+@pytest.mark.asyncio
+async def test_sentence_magnitudes_and_scale_words_in_any_position() -> None:
+    rubric = Rubric(
+        max_score=6,
+        entities=["Q", "TR", "FC", "VC", "B", "G"],
+        checkpoints=[
+            Checkpoint(
+                id="q",
+                title="Выпуск",
+                type=CheckpointType.NUMERIC,
+                max_score=1,
+                expected_values=[ExpectedValue(quantity="Q", value=1, unit="шт.")],
+            ),
+            Checkpoint(
+                id="tr",
+                title="Выручка",
+                type=CheckpointType.NUMERIC,
+                max_score=1,
+                expected_values=[ExpectedValue(quantity="TR", value=1, unit="руб.")],
+            ),
+            Checkpoint(
+                id="fc",
+                title="Постоянные издержки",
+                type=CheckpointType.NUMERIC,
+                max_score=1,
+                expected_values=[ExpectedValue(quantity="FC", value=1, unit="руб.")],
+            ),
+            Checkpoint(
+                id="vc",
+                title="Переменные издержки",
+                type=CheckpointType.NUMERIC,
+                max_score=1,
+                expected_values=[ExpectedValue(quantity="VC", value=1, unit="руб.")],
+            ),
+            Checkpoint(
+                id="b",
+                title="База",
+                type=CheckpointType.NUMERIC,
+                max_score=1,
+                expected_values=[ExpectedValue(quantity="B", value=1, unit="руб.")],
+            ),
+            Checkpoint(
+                id="g",
+                title="Итог",
+                type=CheckpointType.NUMERIC,
+                max_score=1,
+                expected_values=[ExpectedValue(quantity="G", value=1, unit="руб.")],
+            ),
+        ],
+    )
+    student = (
+        "Выручка в этой точке 19,2 тыс. руб. Выпуск составит 8. "
+        "FC = тыс. 12 руб. VC = 4 руб. тыс. B = млн руб. 2. G = 3 (млрд руб.)."
+    )
+    result = await _scan(student, rubric)
+    by_quantity = _by_quantity(result)
+    assert by_quantity["TR"].value == pytest.approx(19.2)
+    assert by_quantity["TR"].normalized_value == pytest.approx(19200)
+    assert by_quantity["Q"].value == pytest.approx(8)
+    assert "составит 8" in by_quantity["Q"].raw_text
+    assert by_quantity["FC"].normalized_value == pytest.approx(12000)
+    assert by_quantity["VC"].normalized_value == pytest.approx(4000)
+    assert by_quantity["B"].normalized_value == pytest.approx(2_000_000)
+    assert by_quantity["G"].normalized_value == pytest.approx(3_000_000_000)
