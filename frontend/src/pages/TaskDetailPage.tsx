@@ -116,7 +116,11 @@ export function TaskDetailPage() {
     void refreshRubric();
   });
 
-  const submissionsActive = submissions?.some((item) => submissionInProgress(item.status)) ?? false;
+  const rubricApproved = rubric ? rubric.approved === true : null;
+  // A draft rubric keeps new work queued. Poll so a submission that arrives
+  // while this page is open shows up as waiting for approval.
+  const submissionsActive =
+    rubricApproved === false || (submissions?.some((item) => submissionInProgress(item.status)) ?? false);
   usePolling(submissionsActive, POLL_INTERVAL_MS, () => {
     void refreshSubmissions();
   });
@@ -246,7 +250,6 @@ export function TaskDetailPage() {
 
   if (!task || !values) return <Spinner label="Загружаем задание" />;
 
-  const rubricApproved = rubric ? rubric.approved === true : null;
   const waitingCount = (submissions ?? []).filter((item) => submissionWaitsForApproval(item, rubricApproved)).length;
 
   return (
