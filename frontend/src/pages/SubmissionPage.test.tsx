@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SubmissionPage } from "./SubmissionPage";
@@ -105,5 +106,28 @@ describe("SubmissionPage", () => {
     expect(screen.getByText("Повторить: предельные издержки")).toBeInTheDocument();
     expect(screen.getByText("Ошибка: Арифметика")).toBeInTheDocument();
     expect(calls).toBeGreaterThan(1);
+  });
+
+  it("posts a regrade", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/regrade")) return jsonResponse(init?.method === "POST" ? 202 : 405, {});
+      return jsonResponse(200, done);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <MemoryRouter initialEntries={["/teacher/tasks/task-1/submissions/sub-1"]}>
+        <Routes>
+          <Route path="/teacher/tasks/:id/submissions/:submissionId" element={<SubmissionPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Перепроверить" }));
+    await waitFor(() => {
+      const regrade = fetchMock.mock.calls.find((call) => String(call[0]).endsWith("/regrade"));
+      expect(regrade?.[1]).toMatchObject({ method: "POST" });
+    });
   });
 });

@@ -89,6 +89,7 @@ export type ExpectedValue = {
   quantity: string;
   value: number;
   unit?: string | null;
+  direction?: "increase" | "decrease" | null;
 };
 
 export type Checkpoint = {
@@ -99,8 +100,13 @@ export type Checkpoint = {
   depends_on: string[];
   expected_values?: ExpectedValue[];
   expected_formula?: string | null;
+  alternative_formulas?: string[];
   rubric_criteria?: string[];
   common_mistakes?: string[];
+  tolerance_abs?: number | null;
+  tolerance_rel?: number | null;
+  deterministic_max_score?: number | null;
+  logic_max_score?: number | null;
 };
 
 export type RubricDocument = {
@@ -111,12 +117,25 @@ export type RubricDocument = {
 
 export type RubricStatus = "pending" | "ready" | "needs_manual_review" | "failed";
 
-/** `GET` and `POST .../rubric/rebuild`. Poll while `status` is `pending`. */
+/** Field error from `PUT /api/tasks/{id}/rubric` (422 `{errors: [{path, message}]}`). */
+export type RubricPathError = {
+  path: string;
+  message: string;
+};
+
+/**
+ * `GET`, `PUT`, and `POST .../rubric/rebuild|approve`.
+ * Poll while `status` is `pending`. Grading waits until `approved` is true.
+ */
 export type RubricState = {
   task_version: number;
   status: RubricStatus;
   rubric: RubricDocument | null;
   error: string | null;
+  approved?: boolean;
+  approved_at?: string | null;
+  edited?: boolean;
+  rubric_revision?: number;
 };
 
 /**
@@ -140,6 +159,8 @@ export type SubmissionSummary = {
   status: SubmissionStatus | string;
   score: number | null;
   max_score: number;
+  /** True while the submission stays queued because the rubric is still a draft. */
+  waiting_for_rubric?: boolean;
 };
 
 export type StepStatus =

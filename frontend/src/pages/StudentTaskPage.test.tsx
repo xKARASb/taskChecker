@@ -211,6 +211,38 @@ describe("StudentTaskPage", () => {
     expect(reads).toBeGreaterThanOrEqual(2);
   });
 
+  it("says the work is accepted while the rubric is still a draft", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          return jsonResponse(202, { id: "sub-1", access_token: "gate", status: "queued" });
+        }
+        if (String(input).startsWith("/public/submissions/")) {
+          return jsonResponse(200, {
+            id: "sub-1",
+            status: "queued",
+            waiting_for_rubric: true,
+            score: null,
+            max_score: 5,
+            feedback: null,
+            criteria: null,
+          });
+        }
+        return jsonResponse(200, task);
+      }),
+    );
+    renderPage();
+    await screen.findByRole("heading", { name: "Издержки" });
+    await user.type(screen.getByLabelText("Ваше имя"), "Анна");
+    await user.type(screen.getByLabelText("Решение"), "MC = 10");
+    await user.click(screen.getByRole("button", { name: "Отправить" }));
+
+    expect(await screen.findByText("Работа принята, ожидает проверки")).toBeInTheDocument();
+    expect(screen.queryByText("Решение в очереди на проверку")).not.toBeInTheDocument();
+  });
+
   it("says when the solution was sent for manual review", async () => {
     const user = userEvent.setup();
     vi.stubGlobal(

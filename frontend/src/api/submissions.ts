@@ -38,6 +38,8 @@ export type SubmissionView = {
   max_score: number;
   feedback: string | null;
   criteria: SubmissionCriterion[] | null;
+  /** True while the work is accepted but grading waits for an approved rubric. */
+  waiting_for_rubric?: boolean;
 };
 
 export type SubmissionCreate = {

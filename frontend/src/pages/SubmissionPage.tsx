@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { getSubmission } from "../api/grading";
+import { getSubmission, regradeSubmission } from "../api/grading";
 import type { CriterionBreakdown, FinalReport, SubmissionDetail } from "../api/types";
 import { Alert } from "../components/Alert";
+import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { Spinner } from "../components/Spinner";
 import { messageFromError } from "./errors";
@@ -15,6 +16,8 @@ export function SubmissionPage() {
   const { id: taskId = "", submissionId = "" } = useParams();
   const [submission, setSubmission] = useState<SubmissionDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [regrading, setRegrading] = useState(false);
+  const [regradeError, setRegradeError] = useState<string | null>(null);
   const mounted = useRef(true);
   const seq = useRef(0);
 
@@ -47,6 +50,23 @@ export function SubmissionPage() {
     void refresh();
   });
 
+  async function onRegrade() {
+    setRegrading(true);
+    setRegradeError(null);
+    try {
+      await regradeSubmission(submissionId);
+      if (!mounted.current) return;
+      setSubmission((current) =>
+        current ? { ...current, status: "queued", score: null, report: null, feedback: null } : current,
+      );
+      await refresh();
+    } catch (reason) {
+      if (mounted.current) setRegradeError(messageFromError(reason, "Не удалось запустить перепроверку"));
+    } finally {
+      if (mounted.current) setRegrading(false);
+    }
+  }
+
   if (error) {
     return (
       <>
@@ -77,8 +97,12 @@ export function SubmissionPage() {
             {formatWhen(submission.created_at)}
           </p>
         </div>
+        <Button type="button" variant="secondary" loading={regrading} onClick={() => void onRegrade()}>
+          Перепроверить
+        </Button>
       </header>
       <div className={styles.stack}>
+        {regradeError ? <Alert tone="error">{regradeError}</Alert> : null}
         {submissionInProgress(submission.status) ? <Spinner label="Проверяем решение" /> : null}
         <Card title="Решение">
           <p className={styles.prose}>{submission.text}</p>

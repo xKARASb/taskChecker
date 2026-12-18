@@ -68,8 +68,23 @@ export function rubricStatusLabel(status: string): string {
   return rubricStatusLabels[status] ?? status;
 }
 
-export function submissionStatusLabel(status: string): string {
+export function submissionStatusLabel(status: string, waitingForRubric = false): string {
+  if (waitingForRubric && (status === "queued" || status === "pending")) {
+    return "Ожидает подтверждения критериев";
+  }
   return submissionStatusLabels[status] ?? status;
+}
+
+export function waitingForApprovalLabel(count: number): string {
+  return `${count} ${pluralWork(count)} ${count % 10 === 1 && count % 100 !== 11 ? "ожидает" : "ожидают"} подтверждения критериев`;
+}
+
+function pluralWork(count: number): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return "работа";
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "работы";
+  return "работ";
 }
 
 export function stepStatusLabel(status: string): string {

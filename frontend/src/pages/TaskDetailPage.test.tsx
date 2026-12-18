@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -72,8 +72,8 @@ function renderPage() {
 describe("TaskDetailPage", () => {
   it("polls a pending rubric, then lists checkpoints and submissions", async () => {
     let rubricCalls = 0;
-    let releaseReady: (response: Response) => void = () => {};
-    const readyGate = new Promise<Response>((resolve) => {
+    let releaseReady: () => void = () => {};
+    const readyGate = new Promise<void>((resolve) => {
       releaseReady = resolve;
     });
     vi.stubGlobal(
@@ -85,7 +85,8 @@ describe("TaskDetailPage", () => {
           if (rubricCalls === 1) {
             return jsonResponse(200, { task_version: 2, status: "pending", rubric: null, error: null });
           }
-          return readyGate;
+          await readyGate;
+          return jsonResponse(200, readyRubric);
         }
         if (path.endsWith("/submissions")) {
           return jsonResponse(200, [
@@ -106,11 +107,15 @@ describe("TaskDetailPage", () => {
     renderPage();
 
     expect(await screen.findByText("Собирается")).toBeInTheDocument();
-    releaseReady(jsonResponse(200, readyRubric));
-    expect(await screen.findByText("Общие издержки")).toBeInTheDocument();
-    expect(screen.getByText("Число")).toBeInTheDocument();
-    expect(screen.getByText("Смешанный")).toBeInTheDocument();
-    expect(screen.getByText("Предельные издержки").closest("tr")).toHaveTextContent("tc");
+    releaseReady();
+    expect(await screen.findByDisplayValue("Общие издержки")).toBeInTheDocument();
+    const types = screen.getAllByLabelText("Тип");
+    expect(types[0]).toHaveValue("numeric");
+    expect(types[1]).toHaveValue("hybrid");
+    expect(screen.getByRole("group", { name: "Предельные издержки" })).toHaveTextContent("tc");
+    expect(screen.getByText("Черновик")).toBeInTheDocument();
+    expect(screen.getByText(/проверяются только после подтверждения/)).toBeInTheDocument();
+    expect(screen.getByText(/Сумма баллов: 5 из 5/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Анна Иванова" })).toHaveAttribute(
       "href",
       "/teacher/tasks/task-1/submissions/sub-1",
@@ -145,11 +150,128 @@ describe("TaskDetailPage", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     renderPage();
-    await screen.findByText("Общие издержки");
+    await screen.findByDisplayValue("Общие издержки");
     await user.click(screen.getByRole("button", { name: "Пересобрать критерии" }));
 
     expect(await screen.findByText("Собирается")).toBeInTheDocument();
     const rebuild = fetchMock.mock.calls.find((call) => String(call[0]).endsWith("/rubric/rebuild"));
     expect(rebuild?.[1]).toMatchObject({ method: "POST" });
+  });
+
+  it("shows a 422 next to the field, then approves the draft", async () => {
+    const user = userEvent.setup();
+    const draft = {
+      ...readyRubric,
+      approved: false,
+      approved_at: null,
+      edited: false,
+      rubric_revision: 4,
+      rubric: {
+        max_score: 5,
+        entities: ["TC"],
+        checkpoints: [
+          {
+            id: "tc",
+            title: "Общие издержки",
+            type: "numeric",
+            max_score: 2,
+            depends_on: [],
+            expected_formula: "TC = FC + VC",
+          },
+          {
+            id: "mc",
+            title: "Предельные издержки",
+            type: "numeric",
+            max_score: 3,
+            depends_on: ["tc"],
+          },
+        ],
+      },
+    };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const path = String(url);
+      if (path.endsWith("/rubric/approve")) {
+        return jsonResponse(200, {
+          ...draft,
+          approved: true,
+          approved_at: "2026-12-18T10:00:00Z",
+          edited: true,
+          rubric_revision: 4,
+        });
+      }
+      if (path.endsWith("/rubric") && init?.method === "PUT") {
+        return jsonResponse(422, {
+          errors: [
+            { path: "checkpoints[0].expected_formula", message: "Формула не разбирается" },
+            { path: "max_score", message: "Сумма баллов должна равняться максимуму задания" },
+          ],
+        });
+      }
+      if (path.endsWith("/submissions")) {
+        return jsonResponse(200, [
+          {
+            id: "sub-wait",
+            student_name: "Пётр",
+            created_at: "2026-12-18T09:00:00Z",
+            status: "queued",
+            score: null,
+            max_score: 5,
+          },
+          {
+            id: "sub-wait-2",
+            student_name: "Ольга",
+            created_at: "2026-12-18T09:05:00Z",
+            status: "queued",
+            score: null,
+            max_score: 5,
+            waiting_for_rubric: true,
+          },
+        ]);
+      }
+      if (path.endsWith("/rubric")) return jsonResponse(200, draft);
+      return jsonResponse(200, task);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderPage();
+    expect(await screen.findByText("2 работы ожидают подтверждения критериев")).toBeInTheDocument();
+    expect(screen.getAllByText("Ожидает подтверждения критериев")).toHaveLength(2);
+
+    await user.click(screen.getByRole("button", { name: "Сохранить критерии" }));
+    expect(await screen.findByText("Формула не разбирается")).toBeInTheDocument();
+    expect(screen.getByText("Сумма баллов должна равняться максимуму задания")).toBeInTheDocument();
+    const put = fetchMock.mock.calls.find((call) => (call[1] as RequestInit | undefined)?.method === "PUT");
+    expect(JSON.parse(String((put?.[1] as RequestInit).body)).rubric.max_score).toBe(5);
+
+    await user.click(screen.getByRole("button", { name: "Подтвердить критерии" }));
+    expect(await screen.findByText("Подтверждён")).toBeInTheDocument();
+    expect(screen.queryByText(/проверяются только после подтверждения/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Подтвердить критерии" })).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).endsWith("/rubric/approve"))).toBe(true);
+  });
+
+  it("reorders and removes checkpoints", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const path = String(url);
+        if (path.endsWith("/rubric")) return jsonResponse(200, { ...readyRubric, approved: false });
+        if (path.endsWith("/submissions")) return jsonResponse(200, []);
+        return jsonResponse(200, task);
+      }),
+    );
+    renderPage();
+    const marginal = await screen.findByRole("group", { name: "Предельные издержки" });
+    await user.click(within(marginal).getByRole("button", { name: "Выше" }));
+    expect(within(screen.getByRole("group", { name: "Предельные издержки" })).queryByRole("checkbox")).not.toBeInTheDocument();
+
+    await user.click(within(screen.getByRole("group", { name: "Общие издержки" })).getByRole("button", { name: "Удалить" }));
+    expect(screen.queryByRole("group", { name: "Общие издержки" })).not.toBeInTheDocument();
+    expect(screen.getByText(/Сумма баллов: 3 из 5/)).toBeInTheDocument();
+    expect(screen.getByText(/не совпадает с максимумом задания/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Добавить шаг" }));
+    expect(screen.getByDisplayValue("step-2")).toBeInTheDocument();
   });
 });
